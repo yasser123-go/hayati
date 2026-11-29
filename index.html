@@ -385,40 +385,46 @@ async function shrink(file, max = 1280) {
   } catch (e) { return file; }
 }
 class AIError extends Error { constructor(code, msg) { super(msg || code); this.code = code; } }
-async function pickModel(key) {
-  const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": key } });
-  if (!r.ok) return null;
-  const j = await r.json();
-  const ok = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent")).map(m => m.name.replace(/^models\//, ""))
-    .filter(n => /flash/.test(n) && !/(lite|image|tts|audio|live|exp|preview|thinking|8b)/.test(n));
-  ok.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-  return ok[0] || null;
+// Free quotas differ per model and change over time: try the saved model, then other free "flash" models.
+const FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.0-flash", "gemini-2.0-flash-lite"];
+async function listModels(key) {
+  try {
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": key } });
+    if (!r.ok) return [];
+    const j = await r.json();
+    const ok = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent")).map(m => m.name.replace(/^models\//, ""))
+      .filter(n => /^gemini/.test(n) && /flash/.test(n) && !/(image|tts|audio|live|thinking|8b|embedding)/.test(n));
+    ok.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    return ok;
+  } catch (e) { return []; }
 }
-async function gemini(prompt, images = [], retried = false) {
+async function gemini(prompt, images = []) {
   const key = (S.settings.geminiKey || "").trim();
   if (!key) throw new AIError("no_key");
   if (!navigator.onLine) throw new AIError("offline");
   const parts = [{ text: prompt }];
   for (const im of images) { const b = await shrink(im); parts.push({ inline_data: { mime_type: "image/jpeg", data: await blobToB64(b) } }); }
-  let res;
-  try {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.settings.model || "gemini-2.5-flash")}:generateContent`, {
-      method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", temperature: 0.2 } })
-    });
-  } catch (e) { throw new AIError("offline"); }
-  if (res.status === 404 && !retried) {
-    const m = await pickModel(key).catch(() => null);
-    if (m && m !== S.settings.model) { S.settings.model = m; persist(); return gemini(prompt, images, true); }
-  }
-  const j = await res.json().catch(() => ({}));
-  if (!res.ok) {
+  const body = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseMimeType: "application/json", temperature: 0.2 } });
+  const tried = new Set(); let queue = [S.settings.model || FALLBACK_MODELS[0]], listed = false, lastErr = null, res = null, j = null;
+  while (queue.length) {
+    const model = queue.shift(); if (tried.has(model)) continue; tried.add(model);
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body });
+    } catch (e) { throw new AIError("offline"); }
+    j = await res.json().catch(() => ({}));
+    if (res.ok) { if (S.settings.model !== model) { S.settings.model = model; persist(); } lastErr = null; break; }
     const msg = (j.error && j.error.message) || "";
-    if (res.status === 429) throw new AIError("rate");
     if (res.status === 400 && /api key|API_KEY/i.test(msg)) throw new AIError("bad_key");
-    if (res.status === 403) throw new AIError("bad_key");
+    if (res.status === 403) throw new AIError("bad_key", msg);
+    // quota exhausted, model retired or overloaded: move on to the next model
+    if (res.status === 429 || res.status === 404 || res.status === 503 || (res.status === 400 && /not (found|supported)/i.test(msg))) {
+      lastErr = new AIError(res.status === 429 ? "rate" : "api", msg);
+      if (!listed) { listed = true; const more = await listModels(key); queue.push(...FALLBACK_MODELS, ...more); }
+      continue;
+    }
     throw new AIError("api", msg);
   }
+  if (lastErr) throw lastErr;
   const txt = ((j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []).map(p => p.text || "").join("");
   if (!txt) throw new AIError("empty");
   const clean = txt.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
@@ -429,7 +435,7 @@ function aiError(e) {
   const c = e && e.code;
   if (c === "no_key") return "Add your free Gemini key in Profile › AI Key to use photo analysis.";
   if (c === "bad_key") return "Your Gemini key was refused. Check it in Profile › AI Key.";
-  if (c === "rate") return "Free limit reached for now. Wait a minute, or try again tomorrow.";
+  if (c === "rate") return "Google's free limit was reached on every model. Wait a minute and try again. Google says: " + String((e && e.message) || "").slice(0, 220);
   if (c === "offline") return "You're offline. Connect to the internet and try again.";
   if (c === "json" || c === "empty") return "The answer came back incomplete. Try again.";
   return "Something went wrong" + (e && e.message && c === "api" ? ": " + e.message : ". Try again.");
