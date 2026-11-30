@@ -834,7 +834,16 @@ async function findProduct(code) {
 
 /* ================= AI prompts ================= */
 function goalText() { const p = S.profile; if (!p) return "general health"; return { cut: "losing fat", bulk: "building muscle", maintain: "staying lean and fit" }[p.goal] || "general health"; }
-const MEAL_JSON = () => `BREAK IT DOWN INTO SEPARATE INGREDIENTS, from A to Z, each with its own grams. Never return a whole dish as one item: a chicken tajine is chicken, potatoes, carrots, onion, olives, olive oil, sauce… each on its own line; a sandwich is bread, filling, cheese, sauce…; couscous is semolina, each vegetable, the meat, the broth. Always list cooking oil or butter, sauces, bread and drinks as their own items. Name each ingredient precisely in English, with how it is cooked when it matters (e.g. "Chicken thigh, cooked, skin on", "White rice, cooked", "Olive oil").
+const INGREDIENT_RULES = `HARD RULE: every item must be ONE basic ingredient (a single food you could buy on its own), never the name of a dish, drink, dessert, sandwich or recipe. The "title" holds the dish name; the "items" hold only its ingredients, from A to Z, each with its own grams, as in a recipe.
+Examples:
+- Chicken tajine → chicken, potatoes, carrots, onion, olives, olive oil, spices/sauce, bread — each on its own line.
+- Qachtota / 9achtota (Moroccan cream cocktail) → mango, avocado or other fruit you see, milk, fresh cream (crème fraîche / whipped cream), sugar, and any toppings (dried fruits, nuts, biscuit, syrup) — each with grams.
+- Juice or smoothie (3asir, panaché) → each fruit, milk or water, sugar.
+- Sandwich / tacos → bread, each filling, cheese, each sauce, fries.
+- Couscous → semolina, each vegetable, the meat, chickpeas, broth fat.
+- Msemen / harcha / pastries → flour, butter or oil, and any honey or cheese with them.
+Use the colours, layers, textures and toppings in the photo to estimate how much of each ingredient there is. Always list cooking oil or butter, cream, sugar, sauces, bread and drinks as their own items. Name each ingredient precisely in English, with how it is cooked when it matters (e.g. "Chicken thigh, cooked, skin on", "White rice, cooked", "Olive oil").`;
+const MEAL_JSON = () => `${INGREDIENT_RULES}
 Reply with only JSON: {"title": short meal name in English, "items": [{"name": string, "grams": number, "kcal": number, "protein": number, "carbs": number, "fat": number}], "confidence": "low"|"medium"|"high", "tip": one short practical sentence for someone focused on ${goalText()}}. Numbers are for the whole amount of each ingredient on the plate. If there is no food, return {"title":"No food found","items":[],"confidence":"low","tip":""}.`;
 function cleanMeal(R) {
   const items = (Array.isArray(R && R.items) ? R.items : []).map(i => ({ name: String(i.name || "Item"), grams: +i.grams || 0, kcal: +i.kcal || 0, protein: +i.protein || 0, carbs: +i.carbs || 0, fat: +i.fat || 0 }));
@@ -891,8 +900,20 @@ async function runMeal(prompt, images, isFix) {
   if (!isFix) { sh.basePrompt = prompt; sh.images = images || []; sh.fixes = []; }
   renderSheet();
   try {
-    const R = cleanMeal(await gemini(prompt, images || []));
+    let R = cleanMeal(await gemini(prompt, images || []));
     if (!S.sheet) return;
+    // Lighter models sometimes return "Qachtota 300 g" as one line: ask once more to split dishes into ingredients.
+    if (R.items.length > 0 && R.items.length < 3) {
+      sh.busyText = "Splitting it into ingredients…"; renderSheet();
+      try {
+        const R2 = cleanMeal(await gemini(`You analysed a meal${images && images.length ? " in the attached photo" : ""} and answered: ${JSON.stringify({ title: R.title, items: R.items })}.
+That is not detailed enough. Split EVERY item that is a dish, drink, dessert, sandwich or recipe into its separate basic ingredients, with grams for each (the ingredients of one item should add up to about that item's grams). Items that are already a single basic food stay as they are.
+${INGREDIENT_RULES}
+${MEAL_JSON().slice(INGREDIENT_RULES.length)}`, images || []));
+        if (!S.sheet) return;
+        if (R2.items.length > R.items.length) R = Object.assign(R2, { tip: R2.tip || R.tip });
+      } catch (e) { /* keep the first answer */ }
+    }
     if (!R.items.length) { sh.error = isFix ? "That correction didn't work. Write it another way." : "No food found. Try a clearer photo or describe it in words."; if (isFix) sh.fixes.pop(); }
     else { sh.result = R; sh.mult = 1; sh.meal = sh.meal || guessMeal(); if (isFix) { sh.fixDraft = ""; hud("Fixed"); } }
   } catch (e) { sh.error = aiError(e); if (isFix && sh.fixes) sh.fixes.pop(); if (e.code === "no_key" || e.code === "bad_key") { sh.busy = false; return openSheet({ type: "key" }); } }
