@@ -242,7 +242,10 @@ const ICON = {
   trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
-  bolt: '<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>'
+  bolt: '<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>',
+  heart: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>',
+  steps: '<path d="M8 3c2 0 3 2 3 5s-1 5-3 5-3-2-3-5 1-5 3-5zM6 16h4v3a2 2 0 0 1-4 0zM16 7c2 0 3 2 3 5s-1 5-3 5-3-2-3-5 1-5 3-5zM14 20h4v1a2 2 0 0 1-4 0z"/>',
+  sync: '<path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4"/>'
 };
 const isq = (color, icon) => `<span class="isq" style="background:${color}"><svg viewBox="0 0 24 24">${ICON[icon]}</svg></span>`;
 function hud(msg, ok = true) {
@@ -290,6 +293,57 @@ function dayTotals(d) {
   const t = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
   (d.meals || []).forEach(m => { t.kcal += +m.kcal || 0; t.protein += +m.protein || 0; t.carbs += +m.carbs || 0; t.fat += +m.fat || 0; });
   return t;
+}
+/* ================= Apple Health import (via an iOS Shortcut that copies a HAYATI line) ================= */
+// Expected text (order and spacing don't matter): HAYATI bed=23:41 wake=07:12 rhr=58 steps=8432
+function parseHealth(text) {
+  const s = String(text || ""); const at = s.search(/HAYATI/i); if (at < 0) return null;
+  const body = s.slice(at + 6), out = {};
+  const re = /(bed|wake|rhr|steps|kcal)\s*[=:]\s*([\s\S]*?)(?=\s*\b(?:bed|wake|rhr|steps|kcal)\s*[=:]|$)/gi; let m;
+  while ((m = re.exec(body))) {
+    const k = m[1].toLowerCase(), v = m[2].trim();
+    if (k === "bed" || k === "wake") {
+      const t = v.match(/(\d{1,2})[:h.](\d{2})\s*(am|pm|AM|PM)?/); if (!t) continue;
+      let h = +t[1]; const ap = (t[3] || "").toLowerCase(); if (ap === "pm" && h < 12) h += 12; if (ap === "am" && h === 12) h = 0;
+      if (h < 24) out[k] = pad(h) + ":" + t[2];
+    } else {
+      const n = parseFloat(v.replace(/(\d)[,\s  ](?=\d{3}\b)/g, "$1").replace(",", ".")); if (!isNaN(n)) out[k] = n;
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+function applyHealth(h) {
+  const k = todayKey(), d = getDay(k), got = [];
+  if (h.bed && h.wake) { const prev = d.sleep || {}; d.sleep = { bed: h.bed, wake: h.wake, hours: sleepHours(h.bed, h.wake), quality: prev.quality || 3, source: "apple-health" }; got.push("sleep " + d.sleep.hours + " h"); }
+  d.health = Object.assign({}, d.health || {}, { at: Date.now() });
+  if (h.steps != null) { d.health.steps = h.steps; got.push(r0(h.steps).toLocaleString() + " steps"); }
+  if (h.rhr) { d.health.rhr = h.rhr; got.push("HR " + r0(h.rhr)); }
+  if (h.kcal != null) { d.health.kcal = h.kcal; }
+  S.date = k; saveDay(d); return got;
+}
+const SHORTCUT_TEXT = "HAYATI bed=[Bed] wake=[Wake] rhr=[Heart] steps=[Steps]";
+function healthSheet(sh) {
+  const step = (n, html) => `<div class="cell" style="align-items:flex-start"><span class="pill" style="background:var(--tint);min-width:22px;justify-content:center">${n}</span><div class="grow">${html}</div></div>`;
+  return `${sh.msg ? `<div class="note" style="margin:0 4px 14px;color:${sh.ok ? "var(--green)" : "var(--red)"}">${esc(sh.msg)}</div>` : ""}
+  <div class="section"><div class="sh">Paste the data</div><div class="group"><div class="cell"><textarea id="hpaste" rows="2" style="min-height:52px" placeholder="HAYATI bed=23:41 wake=07:12 rhr=58 steps=8432"></textarea></div></div>
+    <div style="margin-top:10px"><button class="btn" data-act="healthPaste">Import</button></div>
+    <div class="sf">After running the shortcut, the data is copied. Hold the box above, tap Paste, then Import.</div></div>
+  <div class="section"><div class="sh">1 · Connect your band to Apple Health (once)</div><div class="group">
+    ${step(1, "Open <b>Mi Fitness</b> on your iPhone and pair your Xiaomi Smart Band.")}
+    ${step(2, "In Mi Fitness go to <b>Profile</b> and look for <b>Apple Health</b> (or <b>Health</b>). Turn it on and allow <b>all</b> categories: Sleep, Heart Rate, Resting Heart Rate, Steps.")}
+    ${step(3, "Open the iPhone <b>Health</b> app tomorrow morning and check that last night's sleep is there.")}
+  </div></div>
+  <div class="section"><div class="sh">2 · Make the shortcut (once, about 5 minutes)</div><div class="group">
+    ${step(1, "Open the <b>Shortcuts</b> app › <b>+</b> › name it <b>Send to Hayati</b>.")}
+    ${step(2, "Add <b>Find Health Samples</b>: Type <b>Sleep Analysis</b>, Start Date <b>is in the last 1 day</b>, Sort by <b>Start Date</b>, Order <b>Oldest First</b>, Limit <b>1</b>.")}
+    ${step(3, "Add <b>Format Date</b>: tap Date › choose <b>Health Samples › Start Date</b>. Date Format <b>Custom</b>: <b>HH:mm</b>. Tap the result and rename it <b>Bed</b>.")}
+    ${step(4, "Add <b>Find Health Samples</b> again: Type <b>Sleep Analysis</b>, last 1 day, Sort by <b>End Date</b>, Order <b>Latest First</b>, Limit <b>1</b>.")}
+    ${step(5, "Add <b>Format Date</b>: Date = those samples' <b>End Date</b>, Custom <b>HH:mm</b>. Rename it <b>Wake</b>.")}
+    ${step(6, "Add <b>Find Health Samples</b>: Type <b>Resting Heart Rate</b>, last 1 day, Sort <b>Start Date</b>, <b>Latest First</b>, Limit <b>1</b>. Rename it <b>Heart</b>.")}
+    ${step(7, "Add <b>Find Health Samples</b>: Type <b>Steps</b>, Start Date <b>is today</b>. Then add <b>Calculate Statistics</b>: <b>Sum</b> of those samples. Rename it <b>Steps</b>.")}
+    ${step(8, `Add <b>Text</b> and type exactly this, inserting each named variable where it's in brackets:<div class="setchip" style="margin-top:8px;padding:6px 10px;font-family:ui-monospace,Menlo,monospace;font-size:12px;overflow-wrap:anywhere">${esc(SHORTCUT_TEXT)}</div>`)}
+    ${step(9, "Add <b>Copy to Clipboard</b>, then <b>Show Notification</b>: “Copied, open Hayati”.")}
+  </div><div class="sf">Tip: in Shortcuts › Automation you can run it every morning when your alarm stops. Then open Hayati and tap Import from Apple Health.</div></div>`;
 }
 function sleepHours(bed, wake) {
   if (!bed || !wake) return 0;
@@ -508,8 +562,15 @@ function vToday() {
     <a class="widget" href="#gym"><div class="wlabel" style="color:var(--green)"><svg viewBox="0 0 24 24">${ICON.dumbbell}</svg>Workout</div>
       <div class="wval">${sets}<small>sets</small></div><div class="wsub">${sets ? r0(volume).toLocaleString() + " kg lifted" : session ? esc(session.title) : prog ? "Rest day" : "No program yet"}</div></a>
     <a class="widget" href="#sleep"><div class="wlabel" style="color:var(--indigo)"><svg viewBox="0 0 24 24">${ICON.moon}</svg>Sleep</div>
-      <div class="wval">${sl ? sl.hours : "–"}<small>hr</small></div><div class="wsub">${sl ? "Quality " + sl.quality + " of 5" : "Not logged"}</div></a>
+      <div class="wval">${sl ? sl.hours : "–"}<small>hr</small></div><div class="wsub">${sl ? (sl.source ? "From Apple Health" : "Quality " + sl.quality + " of 5") : "Not logged"}</div></a>
+    <div class="widget" style="cursor:default"><div class="wlabel" style="color:var(--orange)"><svg viewBox="0 0 24 24">${ICON.steps}</svg>Steps</div>
+      <div class="wval">${d.health && d.health.steps != null ? r0(d.health.steps).toLocaleString() : "–"}</div><div class="wsub">${d.health && d.health.steps != null ? (d.health.steps >= 8000 ? "Great, keep moving" : "Goal 8,000 a day") : "Import from Apple Health"}</div></div>
+    <div class="widget" style="cursor:default"><div class="wlabel" style="color:var(--red)"><svg viewBox="0 0 24 24">${ICON.heart}</svg>Resting HR</div>
+      <div class="wval">${d.health && d.health.rhr ? r0(d.health.rhr) + "<small>bpm</small>" : "–"}</div><div class="wsub">${d.health && d.health.rhr ? (d.health.rhr < 60 ? "Very fit range" : d.health.rhr <= 80 ? "Normal range" : "High: rest and recover") : "From your band"}</div></div>
   </div>
+  <div class="section"><div class="group icons">
+    <button class="cell" data-act="importHealth">${isq("var(--red)", "sync")}<div class="grow"><div class="t">Import from Apple Health</div><div class="s">${d.health && d.health.at ? "Last import " + new Date(d.health.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Sleep, steps and heart rate from your band"}</div></div><span class="chev">›</span></button>
+  </div></div>
   <div class="section"><div class="sh">Macros</div><div class="group">
     ${[["Protein", tot.protein, T && T.protein, "var(--prot)"], ["Carbs", tot.carbs, T && T.carbs, "var(--carb)"], ["Fat", tot.fat, T && T.fat, "var(--fat)"]].map(([l, v, m, c]) => `<div class="cell" style="flex-direction:column;align-items:stretch;gap:8px"><div style="display:flex;justify-content:space-between"><span>${l}</span><span class="v">${r0(v)}${m ? " / " + m : ""} g</span></div><div class="bar"><i style="width:${m ? clamp(v / m * 100, 0, 100) : 0}%;background:${c}"></i></div></div>`).join("")}
   </div></div>
@@ -602,6 +663,7 @@ function vSleep() {
   <div class="widgets"><div class="widget wide" style="flex-direction:row;align-items:center;justify-content:space-between">
     <div><div class="wlabel" style="color:var(--indigo)"><svg viewBox="0 0 24 24">${ICON.moon}</svg>Time asleep</div><div class="wval">${d.sleep ? Math.floor(d.sleep.hours) + "<small>hr</small> " + r0((d.sleep.hours % 1) * 60) + "<small>min</small>" : "–"}</div></div>
     <div style="text-align:right"><div class="wsub">7-day average</div><div style="font-size:20px;font-weight:700">${avg || "–"} h</div></div></div></div>
+  <div class="section"><div class="group icons"><button class="cell" data-act="importHealth">${isq("var(--red)", "sync")}<div class="grow"><div class="t">Import from Apple Health</div><div class="s">${d.sleep && d.sleep.source ? "Imported from your band" : "Fill this in automatically from your band"}</div></div><span class="chev">›</span></button></div></div>
   <div class="section"><div class="sh">Last night</div><div class="group">
     <div class="cell"><span class="grow">Bedtime</span><input id="s-bed" type="time" class="ci" value="${esc(sl.bed || "23:30")}"></div>
     <div class="cell"><span class="grow">Wake up</span><input id="s-wake" type="time" class="ci" value="${esc(sl.wake || "07:30")}"></div>
@@ -646,6 +708,7 @@ function vMe() {
   <div style="margin-top:14px" class="btns"><button class="btn ${plan ? "tinted" : ""}" data-act="genDiet" ${S.ui.dietBusy ? "disabled" : ""}>${S.ui.dietBusy ? '<span class="spin"></span> Planning…' : plan ? "Make a new plan" : "Build my diet plan"}</button>
   ${S.ui.dietErr ? `<div class="err">${esc(S.ui.dietErr)}</div>` : ""}</div></div>` : ""}
   <div class="section"><div class="sh">App</div><div class="group icons">
+    <button class="cell" data-act="openHealthGuide">${isq("var(--red)", "heart")}<span class="grow">Connect Xiaomi band (Apple Health)</span><span class="chev">›</span></button>
     <button class="cell" data-act="openKey">${isq("var(--indigo)", "key")}<span class="grow">AI Key</span><span class="v">${S.settings.geminiKey ? "Added" : "Not set"}</span><span class="chev">›</span></button>
     ${installEvt ? `<button class="cell" data-act="install">${isq("var(--green)", "phone")}<span class="grow">Install on this phone</span><span class="chev">›</span></button>` : ""}
     <button class="cell" data-act="exportData">${isq("var(--tint)", "up")}<span class="grow">Back up my data</span><span class="chev">›</span></button>
@@ -766,6 +829,8 @@ function renderSheet() {
   } else if (sh.type === "erase") {
     html = sheetFrame("Erase All Data", `<p class="note" style="margin:0 4px 18px">This deletes your profile, food log, workouts, sleep and scanned products from this phone. It can't be undone. Back up first if you want to keep them.</p>
       <div class="btns"><button class="btn" style="background:var(--red)" data-act="eraseYes">Erase everything</button><button class="btn gray" data-act="closeSheet">Keep my data</button></div>`);
+  } else if (sh.type === "health") {
+    html = sheetFrame("Apple Health", healthSheet(sh));
   } else if (sh.type === "entry") {
     html = sheetFrame("Edit Food", entrySheet(sh), `<button class="navbtn" data-act="saveEntry" style="font-weight:600">Save</button>`);
   } else if (sh.type === "import") {
@@ -1053,6 +1118,19 @@ Spread the training days across the week with sensible rest. Reply with only JSO
     } catch (e) { S.ui.gymBusy = false; S.ui.gymErr = aiError(e); render(); if (e.code === "no_key") openSheet({ type: "key" }); }
   },
   q(b) { S.ui.q = +b.dataset.q; render(); },
+  async importHealth() {
+    let txt = "";
+    try { if (navigator.clipboard && navigator.clipboard.readText) txt = await navigator.clipboard.readText(); } catch (e) { txt = ""; }
+    const h = parseHealth(txt);
+    if (h) { const got = applyHealth(h); hud(got.length ? "Imported · " + got.join(" · ") : "Nothing new to import", !!got.length); return; }
+    openSheet({ type: "health", msg: txt ? "The copied text isn't Hayati health data. Run the “Send to Hayati” shortcut first." : "" });
+  },
+  openHealthGuide() { openSheet({ type: "health" }); },
+  healthPaste() {
+    const sh = S.sheet, h = parseHealth(val("hpaste"));
+    if (!h) { sh.ok = false; sh.msg = "That text doesn't start with HAYATI. Run the shortcut, then paste again."; renderSheet(); return; }
+    const got = applyHealth(h); closeSheet(); hud(got.length ? "Imported · " + got.join(" · ") : "Nothing to import", !!got.length);
+  },
   saveSleep() {
     const bed = val("s-bed"), wake = val("s-wake"), d = getDay(S.date);
     d.sleep = { bed, wake, hours: sleepHours(bed, wake), quality: S.ui.q || (d.sleep && d.sleep.quality) || 3 };
