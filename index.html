@@ -88,6 +88,8 @@ a.cell{color:inherit;text-decoration:none}
 .cell input.full{width:100%;border:0;background:none;outline:none;padding:0}
 .danger{color:var(--red)}
 .tintc{color:var(--tint)}
+.rowbtn{display:flex;align-items:center;gap:12px;flex:1;min-width:0;border:0;background:none;padding:0;margin:0;text-align:left;cursor:pointer;color:inherit}
+.rowbtn:active{opacity:.6}
 .del{border:0;background:none;color:var(--label3);cursor:pointer;padding:4px;margin-right:-6px;display:flex}
 .del svg{width:20px;height:20px}
 
@@ -526,7 +528,7 @@ function vFood() {
   const meals = MEALS.map(mt => {
     const ms = (d.meals || []).filter(x => x.type === mt);
     return `<div class="section"><div class="sh"><span>${mt}</span><span>${ms.length ? r0(ms.reduce((s, x) => s + x.kcal, 0)) + " kcal" : ""}</span></div><div class="group">
-      ${ms.map(x => `<div class="cell"><div class="grow"><div class="t">${esc(x.name)}</div><div class="s">P ${r0(x.protein)} g · C ${r0(x.carbs)} g · F ${r0(x.fat)} g</div></div><span class="v">${r0(x.kcal)}</span><button class="del" data-act="rmmeal" data-id="${esc(x.id)}" aria-label="Delete ${esc(x.name)}">${ICON.minus}</button></div>`).join("")}
+      ${ms.map(x => { const g = Array.isArray(x.items) ? sumItems(x.items).grams : 0; return `<div class="cell"><button class="rowbtn" data-act="openEntry" data-id="${esc(x.id)}"><div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${g ? r0(g) + " " + (x.unit || "g") + " · " : ""}P ${r0(x.protein)} g · C ${r0(x.carbs)} g · F ${r0(x.fat)} g</div></div><span class="v">${r0(x.kcal)}</span><span class="chev">›</span></button><button class="del" data-act="rmmeal" data-id="${esc(x.id)}" aria-label="Delete ${esc(x.name)}">${ICON.minus}</button></div>`; }).join("")}
       <button class="cell tintc" data-act="addMenu" data-meal="${mt}">Add food</button></div></div>`;
   }).join("");
   const prods = Object.values(S.products).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 10);
@@ -763,6 +765,8 @@ function renderSheet() {
   } else if (sh.type === "erase") {
     html = sheetFrame("Erase All Data", `<p class="note" style="margin:0 4px 18px">This deletes your profile, food log, workouts, sleep and scanned products from this phone. It can't be undone. Back up first if you want to keep them.</p>
       <div class="btns"><button class="btn" style="background:var(--red)" data-act="eraseYes">Erase everything</button><button class="btn gray" data-act="closeSheet">Keep my data</button></div>`);
+  } else if (sh.type === "entry") {
+    html = sheetFrame("Edit Food", entrySheet(sh), `<button class="navbtn" data-act="saveEntry" style="font-weight:600">Save</button>`);
   } else if (sh.type === "import") {
     html = sheetFrame("Restore Backup", `<p class="note" style="margin:0 4px 18px">Replace the data on this phone with the backup from ${esc(sh.when || "the file")}? It has ${sh.count} logged days.</p>
       <div class="btns"><button class="btn" data-act="importYes">Restore</button><button class="btn gray" data-act="closeSheet">Cancel</button></div>`);
@@ -834,6 +838,52 @@ function cleanMeal(R) {
   const items = (Array.isArray(R && R.items) ? R.items : []).map(i => ({ name: String(i.name || "Item"), grams: +i.grams || 0, kcal: +i.kcal || 0, protein: +i.protein || 0, carbs: +i.carbs || 0, fat: +i.fat || 0 }));
   return { title: String((R && R.title) || "Your meal"), items, confidence: String((R && R.confidence) || "medium"), tip: String((R && R.tip) || "") };
 }
+function scaleItems(items, m) { return items.map(it => ({ name: it.name, grams: r1((+it.grams || 0) * m), kcal: r0(it.kcal * m), protein: r1(it.protein * m), carbs: r1(it.carbs * m), fat: r1(it.fat * m) })); }
+function sumItems(items) { return items.reduce((s, it) => ({ kcal: s.kcal + (+it.kcal || 0), protein: s.protein + (+it.protein || 0), carbs: s.carbs + (+it.carbs || 0), fat: s.fat + (+it.fat || 0), grams: s.grams + (+it.grams || 0) }), { kcal: 0, protein: 0, carbs: 0, fat: 0, grams: 0 }); }
+function withItems(e, items) { const t = sumItems(items); return Object.assign(e, { items, kcal: r0(t.kcal), protein: r1(t.protein), carbs: r1(t.carbs), fat: r1(t.fat) }); }
+// read the edit sheet's inputs back into its state; changing grams rescales that item from its original values
+function syncEntry() {
+  const sh = S.sheet; if (!sh || sh.type !== "entry") return;
+  const nm = document.getElementById("e-name"); if (nm) sh.entry.name = nm.value.trim();
+  if (sh.items) {
+    sh.items.forEach((it, i) => {
+      const el = document.getElementById("eg-" + i), b = sh.base[i]; if (!el || !b) return;
+      const g = parseFloat(el.value); if (!(g >= 0) || !(+b.grams > 0)) return;
+      const f = g / b.grams;
+      sh.items[i] = { name: b.name, grams: r1(g), kcal: r0(b.kcal * f), protein: r1(b.protein * f), carbs: r1(b.carbs * f), fat: r1(b.fat * f) };
+    });
+  } else {
+    [["e-kcal", "kcal", r0], ["e-prot", "protein", r1], ["e-carb", "carbs", r1], ["e-fat", "fat", r1]].forEach(([id, k, fn]) => { const el = document.getElementById(id); if (el && el.value !== "") sh.entry[k] = fn(parseFloat(el.value)); });
+  }
+}
+function entrySheet(sh) {
+  const unit = sh.entry.unit || "g";
+  const t = sh.items ? sumItems(sh.items) : { kcal: sh.entry.kcal, protein: sh.entry.protein, carbs: sh.entry.carbs, fat: sh.entry.fat };
+  const items = sh.items ? `<div class="section"><div class="sh"><span>What's in it</span><span>Tap grams to change</span></div><div class="group">
+    ${sh.items.map((it, i) => `<div class="cell"><div class="grow"><div class="t">${esc(it.name)}</div><div class="s">${r0(it.kcal)} kcal · P ${r0(it.protein)} · C ${r0(it.carbs)} · F ${r0(it.fat)}</div></div>
+      ${+sh.base[i].grams > 0 ? `<input id="eg-${i}" class="ci eg" style="width:64px;color:var(--tint);font-weight:600" type="number" inputmode="decimal" value="${r0(it.grams)}" aria-label="Grams of ${esc(it.name)}"><span class="unit">${unit}</span>` : ""}
+      ${sh.items.length > 1 ? `<button class="del" data-act="rmEntryItem" data-i="${i}" aria-label="Remove ${esc(it.name)}">${ICON.minus}</button>` : ""}</div>`).join("")}
+  </div></div>`
+  : `<div class="section"><div class="sh">Numbers</div><div class="group">
+    <div class="cell"><span class="grow">Calories</span><input id="e-kcal" class="ci" type="number" inputmode="decimal" value="${r0(t.kcal)}"><span class="unit">kcal</span></div>
+    <div class="cell"><span class="grow">Protein</span><input id="e-prot" class="ci" type="number" inputmode="decimal" value="${r1(t.protein)}"><span class="unit">g</span></div>
+    <div class="cell"><span class="grow">Carbs</span><input id="e-carb" class="ci" type="number" inputmode="decimal" value="${r1(t.carbs)}"><span class="unit">g</span></div>
+    <div class="cell"><span class="grow">Fat</span><input id="e-fat" class="ci" type="number" inputmode="decimal" value="${r1(t.fat)}"><span class="unit">g</span></div></div></div>`;
+  return `<div class="section"><div class="group"><div class="cell"><input id="e-name" class="full" style="font-size:20px;font-weight:700" value="${esc(sh.entry.name)}" aria-label="Name"></div>
+    <div class="cell" style="display:block;padding:14px 16px"><div class="macros4">
+      <div><b style="color:var(--kcal)">${r0(t.kcal)}</b><span>kcal</span></div><div><b style="color:var(--prot)">${r0(t.protein)}</b><span>protein g</span></div>
+      <div><b style="color:var(--carb)">${r0(t.carbs)}</b><span>carbs g</span></div><div><b style="color:var(--fat)">${r0(t.fat)}</b><span>fat g</span></div></div></div></div></div>
+  ${items}
+  <div class="section"><div class="sh">Change it with AI</div><div class="group">
+    ${sh.fixes.map(f => `<div class="cell"><span class="s" style="margin:0">✓ ${esc(f)}</span></div>`).join("")}
+    <div class="cell"><textarea id="efix" rows="2" style="min-height:48px" placeholder="e.g. zid 50g roz, ola hadi kefta machi thon">${esc(sh.fixDraft || "")}</textarea></div>
+    ${sh.busy ? `<div class="cell" style="gap:12px;justify-content:center"><span class="spin"></span><span class="note">Recalculating…</span></div>` : ""}
+  </div>${sh.error ? `<div class="err" style="margin:8px 4px 0">${esc(sh.error)}</div>` : ""}
+  <div style="margin-top:10px"><button class="btn tinted" data-act="entryFix" ${sh.busy ? "disabled" : ""}>Apply change</button></div>
+  <div class="sf">Write in Darija, French or English. Add or remove something, change the amount, or say what it really is.</div></div>
+  <div class="section"><div class="sh">Meal</div><div class="seg">${MEALS.map(m => `<button data-act="setEntryMeal" data-m="${m}" class="${m === sh.meal ? "on" : ""}">${m}</button>`).join("")}</div></div>
+  <div class="btns"><button class="btn" data-act="saveEntry" ${sh.busy ? "disabled" : ""}>Save changes</button><button class="btn gray danger" data-act="deleteEntry" style="color:var(--red)">Delete from log</button></div>`;
+}
 async function runMeal(prompt, images, isFix) {
   const sh = S.sheet; sh.busy = true; sh.busyText = isFix ? "Fixing it… recalculating" : "Analysing… this takes a few seconds"; sh.error = "";
   if (!isFix) { sh.basePrompt = prompt; sh.images = images || []; sh.fixes = []; }
@@ -903,15 +953,46 @@ Values per 100 g (or 100 ml for drinks). If the table isn't visible, estimate fr
   openProduct(b) { const P = S.products[b.dataset.k]; if (P) openSheet({ type: "scan", product: P, code: P.barcode, camOff: true, meal: guessMeal() }); },
   logMeal() {
     const sh = S.sheet, R = sh.result, m = sh.mult || 1, d = getDay(S.date);
-    const t = R.items.reduce((s, it) => ({ kcal: s.kcal + it.kcal * m, protein: s.protein + it.protein * m, carbs: s.carbs + it.carbs * m, fat: s.fat + it.fat * m }), { kcal: 0, protein: 0, carbs: 0, fat: 0 });
-    d.meals.push({ id: uidGen(), type: sh.meal, name: R.title + (m !== 1 ? " ×" + m : ""), kcal: r0(t.kcal), protein: r1(t.protein), carbs: r1(t.carbs), fat: r1(t.fat), at: Date.now() });
+    d.meals.push(withItems({ id: uidGen(), type: sh.meal, name: R.title, at: Date.now() }, scaleItems(R.items, m)));
     closeSheet(); saveDay(d); hud("Added to " + sh.meal);
   },
   logProduct() {
     const sh = S.sheet, P = sh.product, g = num("pgrams") || 100, f = g / 100, n = P.per100 || {}, d = getDay(S.date);
-    d.meals.push({ id: uidGen(), type: sh.meal, name: P.name + " · " + r0(g) + (P.category === "beverage" ? " ml" : " g"), kcal: r0(n.kcal * f), protein: r1(n.protein * f), carbs: r1(n.carbs * f), fat: r1(n.fat * f), at: Date.now() });
+    const item = { name: P.name, grams: g, kcal: r0(n.kcal * f), protein: r1(n.protein * f), carbs: r1(n.carbs * f), fat: r1(n.fat * f) };
+    d.meals.push(withItems({ id: uidGen(), type: sh.meal, name: P.name, productKey: P.key, unit: P.category === "beverage" ? "ml" : "g", at: Date.now() }, [item]));
     closeSheet(); saveDay(d); hud("Added to " + sh.meal);
   },
+  /* ---- edit a logged food ---- */
+  openEntry(b) {
+    const e = (getDay(S.date).meals || []).find(x => x.id === b.dataset.id); if (!e) return;
+    const items = Array.isArray(e.items) && e.items.length ? clone(e.items) : null;
+    openSheet({ type: "entry", entry: clone(e), items, base: items ? clone(items) : null, meal: e.type, fixes: [] });
+  },
+  entryGrams() { syncEntry(); renderSheet(); },
+  rmEntryItem(b) { syncEntry(); const sh = S.sheet, i = +b.dataset.i; sh.items.splice(i, 1); sh.base.splice(i, 1); if (!sh.items.length) { sh.items = null; sh.base = null; } renderSheet(); },
+  setEntryMeal(b) { syncEntry(); S.sheet.meal = b.dataset.m; renderSheet(); },
+  async entryFix() {
+    syncEntry(); const sh = S.sheet, txt = val("efix").trim();
+    if (!txt) { const el = document.getElementById("efix"); if (el) el.focus(); return; }
+    sh.fixDraft = txt; sh.busy = true; sh.error = ""; renderSheet();
+    const cur = { name: sh.entry.name, items: sh.items || [{ name: sh.entry.name, kcal: sh.entry.kcal, protein: sh.entry.protein, carbs: sh.entry.carbs, fat: sh.entry.fat }] };
+    try {
+      const R = cleanMeal(await gemini(`You are a sports nutritionist. This is a food the person logged: ${JSON.stringify(cur)}.
+They want to change it (they may write in Moroccan Darija with Latin letters and numbers, e.g. "mt7oun" = minced, "kefta" = minced meat, "djaj" = chicken, "khobz" = bread, "zit" = oil, "roz" = rice): ${JSON.stringify(txt)}.
+Apply their change exactly, keep everything they didn't mention, and give realistic grams, calories and macros for every item. Item names in English. ${MEAL_JSON()}`));
+      if (S.sheet !== sh) return;
+      if (!R.items.length) throw new AIError("empty");
+      sh.items = R.items; sh.base = clone(R.items); sh.entry.name = R.title || sh.entry.name; sh.fixes.push(txt); sh.fixDraft = ""; hud("Fixed");
+    } catch (e) { sh.error = aiError(e); }
+    sh.busy = false; if (S.sheet === sh) renderSheet();
+  },
+  saveEntry() {
+    syncEntry(); const sh = S.sheet, d = getDay(S.date), i = d.meals.findIndex(x => x.id === sh.entry.id); if (i < 0) return closeSheet();
+    const e = Object.assign({}, sh.entry, { type: sh.meal, name: sh.entry.name || "Food" });
+    if (sh.items) d.meals[i] = withItems(e, sh.items); else { delete e.items; d.meals[i] = e; }
+    closeSheet(); saveDay(d); hud("Saved");
+  },
+  deleteEntry() { const id = S.sheet.entry.id, d = getDay(S.date); d.meals = d.meals.filter(x => x.id !== id); closeSheet(); saveDay(d); hud("Deleted"); },
   manualAdd() {
     const name = val("mname").trim(); if (!name) { document.getElementById("mname").focus(); return; }
     const sh = S.sheet, d = getDay(S.date);
@@ -992,10 +1073,13 @@ document.addEventListener("keydown", e => {
   if (e.key === "Enter" && e.target.id === "newex") ACT.newex();
   if (e.key === "Enter" && e.target.id === "manualcode") ACT.lookupManual();
   if (e.key === "Enter" && !e.shiftKey && e.target.id === "fixtext") { e.preventDefault(); ACT.fixMeal(); }
+  if (e.key === "Enter" && !e.shiftKey && e.target.id === "efix") { e.preventDefault(); ACT.entryFix(); }
+  if (e.key === "Enter" && e.target.classList && e.target.classList.contains("eg")) { e.preventDefault(); e.target.blur(); }
 });
 document.addEventListener("change", e => {
   const t = e.target;
-  if (t.matches("[data-file]") && S.sheet) {
+  if (t.matches(".eg") && S.sheet) { ACT.entryGrams(); }
+  else if (t.matches("[data-file]") && S.sheet) {
     const multi = S.sheet.type === "label", list = Array.from(t.files || []);
     const next = list.map(f => ({ file: f, url: URL.createObjectURL(f) }));
     if (!multi) S.sheet.files.forEach(f => URL.revokeObjectURL(f.url));
