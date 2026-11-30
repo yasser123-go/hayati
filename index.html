@@ -678,6 +678,13 @@ function mealResult(sh) {
       <div><b style="color:var(--carb)">${r0(t.carbs)}</b><span>carbs g</span></div><div><b style="color:var(--fat)">${r0(t.fat)}</b><span>fat g</span></div></div></div>
     ${R.items.map((it, i) => `<div class="cell"><div class="grow"><div class="t">${esc(it.name)}</div><div class="s">${r0(it.grams * m)} g · P ${r0(it.protein * m)} · C ${r0(it.carbs * m)} · F ${r0(it.fat * m)}</div></div><span class="v">${r0(it.kcal * m)}</span><button class="del" data-act="rmItem" data-i="${i}" aria-label="Remove ${esc(it.name)}">${ICON.minus}</button></div>`).join("")}
   </div>${R.tip ? `<div class="sf">${esc(R.tip)}</div>` : ""}</div>
+  <div class="section"><div class="sh">Something wrong? Correct it</div><div class="group">
+    ${(sh.fixes || []).map(f => `<div class="cell"><span class="s" style="margin:0">✓ ${esc(f)}</span></div>`).join("")}
+    <div class="cell" style="align-items:flex-start"><textarea id="fixtext" rows="2" style="min-height:48px" placeholder="e.g. hadi kefta mt7ouna machi thon, o 2 khobzat">${esc(sh.fixDraft || "")}</textarea></div>
+    ${sh.busy ? `<div class="cell" style="gap:12px;justify-content:center"><span class="spin"></span><span class="note">${esc(sh.busyText || "")}</span></div>` : ""}
+  </div>${sh.error ? `<div class="err" style="margin:8px 4px 0">${esc(sh.error)}</div>` : ""}
+  <div style="margin-top:10px"><button class="btn tinted" data-act="fixMeal" ${sh.busy ? "disabled" : ""}>Fix and recalculate</button></div>
+  <div class="sf">Write in Darija, French or English: what the food really is, how much, or how it was cooked.</div></div>
   <div class="section"><div class="sh">Portion</div><div class="seg">${[0.5, 0.75, 1, 1.5, 2].map(x => `<button data-act="mult" data-m="${x}" class="${x === m ? "on" : ""}">×${x}</button>`).join("")}</div></div>
   <div class="section"><div class="sh">Meal</div>${mealSeg(sh.meal)}</div>
   <button class="btn" data-act="logMeal">Add to ${S.date === todayKey() ? "today" : "this day"}</button>`;
@@ -827,14 +834,16 @@ function cleanMeal(R) {
   const items = (Array.isArray(R && R.items) ? R.items : []).map(i => ({ name: String(i.name || "Item"), grams: +i.grams || 0, kcal: +i.kcal || 0, protein: +i.protein || 0, carbs: +i.carbs || 0, fat: +i.fat || 0 }));
   return { title: String((R && R.title) || "Your meal"), items, confidence: String((R && R.confidence) || "medium"), tip: String((R && R.tip) || "") };
 }
-async function runMeal(prompt, images) {
-  const sh = S.sheet; sh.busy = true; sh.busyText = "Analysing… this takes a few seconds"; sh.error = ""; renderSheet();
+async function runMeal(prompt, images, isFix) {
+  const sh = S.sheet; sh.busy = true; sh.busyText = isFix ? "Fixing it… recalculating" : "Analysing… this takes a few seconds"; sh.error = "";
+  if (!isFix) { sh.basePrompt = prompt; sh.images = images || []; sh.fixes = []; }
+  renderSheet();
   try {
     const R = cleanMeal(await gemini(prompt, images || []));
     if (!S.sheet) return;
-    if (!R.items.length) sh.error = "No food found. Try a clearer photo or describe it in words.";
-    else { sh.result = R; sh.mult = 1; sh.meal = sh.meal || guessMeal(); }
-  } catch (e) { sh.error = aiError(e); if (e.code === "no_key" || e.code === "bad_key") { sh.busy = false; return openSheet({ type: "key" }); } }
+    if (!R.items.length) { sh.error = isFix ? "That correction didn't work. Write it another way." : "No food found. Try a clearer photo or describe it in words."; if (isFix) sh.fixes.pop(); }
+    else { sh.result = R; sh.mult = 1; sh.meal = sh.meal || guessMeal(); if (isFix) { sh.fixDraft = ""; hud("Fixed"); } }
+  } catch (e) { sh.error = aiError(e); if (isFix && sh.fixes) sh.fixes.pop(); if (e.code === "no_key" || e.code === "bad_key") { sh.busy = false; return openSheet({ type: "key" }); } }
   sh.busy = false; renderSheet();
 }
 
@@ -853,6 +862,17 @@ const ACT = {
   closeSheet() { closeSheet(); },
   setMeal(b) { S.sheet.meal = b.dataset.m; const g = document.getElementById("pgrams"); if (g) S.sheet.grams = +g.value; renderSheet(); },
   mult(b) { S.sheet.mult = +b.dataset.m; renderSheet(); },
+  fixMeal() {
+    const sh = S.sheet, txt = val("fixtext").trim();
+    if (!txt) { const el = document.getElementById("fixtext"); if (el) el.focus(); return; }
+    sh.fixDraft = txt; sh.fixes = [...(sh.fixes || []), txt];
+    const prompt = `${sh.basePrompt}
+
+Your previous answer was: ${JSON.stringify({ title: sh.result.title, items: sh.result.items })}
+The person who ate this meal corrected you (they may write in Moroccan Darija with Latin letters and numbers, e.g. "mt7oun" = minced, "kefta" = minced meat, "djaj" = chicken, "thon" = tuna, "khobz" = bread, "zit" = oil). All their corrections so far: ${JSON.stringify(sh.fixes)}.
+They know their food better than the photo does: apply every correction exactly (rename or replace wrong items, change amounts or cooking method, add or remove items), recalculate grams, calories and macros for the changed items, and keep the items they didn't mention. Item names in English. ${MEAL_JSON()}`;
+    runMeal(prompt, sh.images, true);
+  },
   rmItem(b) { S.sheet.result.items.splice(+b.dataset.i, 1); if (!S.sheet.result.items.length) S.sheet.result = null; renderSheet(); },
   rmPhoto(b) { const f = S.sheet.files.splice(+b.dataset.i, 1)[0]; if (f) URL.revokeObjectURL(f.url); renderSheet(); },
   lookupManual() { const c = val("manualcode").replace(/\D/g, ""); if (c.length < 6) { S.sheet.error = "Enter the full number under the barcode."; renderSheet(); return; } stopScan(); findProduct(c); },
@@ -971,6 +991,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && S.sheet) closeSheet();
   if (e.key === "Enter" && e.target.id === "newex") ACT.newex();
   if (e.key === "Enter" && e.target.id === "manualcode") ACT.lookupManual();
+  if (e.key === "Enter" && !e.shiftKey && e.target.id === "fixtext") { e.preventDefault(); ACT.fixMeal(); }
 });
 document.addEventListener("change", e => {
   const t = e.target;
