@@ -81,7 +81,7 @@ a.cell{color:inherit;text-decoration:none}
 .isq{width:29px;height:29px;border-radius:7px;display:flex;align-items:center;justify-content:center;flex:none;color:#fff}
 .isq svg{width:18px;height:18px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .cell input.ci,.cell select.ci{border:0;background:none;text-align:right;color:var(--label2);padding:0;min-width:0;width:110px;outline:none}
-.cell select.ci{width:auto;max-width:60%;direction:rtl;cursor:pointer}
+.cell select.ci{width:auto;max-width:60%;text-align-last:right;cursor:pointer;-webkit-appearance:none;appearance:none;padding-right:2px}
 .cell input.ci:focus{color:var(--tint)}
 .cell .unit{color:var(--label2);font-size:15px;margin-left:-6px}
 .cell textarea{width:100%;border:0;background:none;resize:none;min-height:96px;outline:none;padding:0}
@@ -123,6 +123,13 @@ a.cell{color:inherit;text-decoration:none}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--fill);border-radius:9px;padding:2px;gap:2px}
 .seg button{border:0;background:none;height:30px;border-radius:7px;font-size:13px;font-weight:600;cursor:pointer;color:var(--label)}
 .seg button.on{background:var(--seg-on);box-shadow:0 3px 8px rgba(0,0,0,.12),0 1px 1px rgba(0,0,0,.04)}
+.switch{position:relative;width:51px;height:31px;flex:none;cursor:pointer}
+.switch input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.switch span{position:absolute;inset:0;border-radius:16px;background:var(--fill2);transition:background .2s}
+.switch span::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 3px 8px rgba(0,0,0,.15),0 1px 1px rgba(0,0,0,.16);transition:transform .2s}
+.switch input:checked + span{background:var(--green)}
+.switch input:checked + span::after{transform:translateX(20px)}
+.switch input:focus-visible + span{outline:2px solid var(--tint);outline-offset:2px}
 .stepper{display:inline-flex;background:var(--fill);border-radius:8px;overflow:hidden}
 .stepper button{border:0;background:none;width:46px;height:32px;font-size:22px;cursor:pointer;line-height:1}
 .stepper button + button{border-left:1px solid var(--sep)}
@@ -256,6 +263,82 @@ function hud(msg, ok = true) {
 
 /* ================= state & storage ================= */
 const STORE = "hayati-v2";
+/* ================= reminders (push from the Hayati server on Cloudflare) ================= */
+const PUSH_URL = "https://hayati-push.hayati-push.workers.dev";
+const VAPID_PUBLIC = "BCgnizi0CK60lu2kJhlokh3fhKVEOV_hSkS1a3NHnRj3lAldw_cUQrUcNHmFLHJglmZ4Euw9gsckHjZRKBIIx1U";
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const isStandalone = () => (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+const b64uToBytes = s => { const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+function waterCfg() { return Object.assign({ on: false, mode: "times", every: 2, start: 8, end: 22, times: ["09:00", "12:00", "15:00", "18:00", "21:00"] }, (S.settings.reminders || {}).water || {}); }
+const sortTimes = ts => [...new Set(ts.filter(t => /^\d{2}:\d{2}$/.test(t)))].sort();
+function remindersSection() {
+  const w = waterCfg(), msg = S.ui.remMsg, hrs = [...Array(24).keys()];
+  const hourSel = (id, v) => `<select id="${id}" class="ci rem">${hrs.map(h => `<option value="${h}" ${h === v ? "selected" : ""}>${pad(h)}:00</option>`).join("")}</select>`;
+  return `<div class="section"><div class="sh">Reminders</div><div class="group icons">
+    <div class="cell">${isq("var(--cyan)", "drop")}<div class="grow"><div class="t">Drink water</div><div class="s">${!w.on ? "Off" : w.mode === "times" ? (w.times.length ? w.times.join(" · ") : "No times yet") : `Every ${w.every} h, ${pad(w.start)}:00–${pad(w.end)}:00`}</div></div>
+      <label class="switch" aria-label="Water reminders"><input type="checkbox" id="rem-water" ${w.on ? "checked" : ""} ${S.ui.remBusy ? "disabled" : ""}><span></span></label></div>
+    ${w.on ? `<div class="cell"><div class="seg" style="width:100%">${[["times", "At set times"], ["every", "Every few hours"]].map(([k, l]) => `<button data-act="remMode" data-m="${k}" class="${w.mode === k ? "on" : ""}" ${S.ui.remBusy ? "disabled" : ""}>${l}</button>`).join("")}</div></div>
+      ${w.mode === "times"
+        ? w.times.map((t, i) => `<div class="cell"><span class="grow">Reminder ${i + 1}</span><input type="time" step="300" id="rem-t${i}" class="ci rem" style="width:auto;color:var(--tint);font-weight:600" value="${esc(t)}" aria-label="Reminder ${i + 1} time"><button class="del" data-act="remDelTime" data-i="${i}" aria-label="Remove ${esc(t)}">${ICON.minus}</button></div>`).join("")
+          + (w.times.length < 24 ? `<button class="cell tintc" data-act="remAddTime" ${S.ui.remBusy ? "disabled" : ""}>Add a time</button>` : "")
+        : `<div class="cell"><span class="grow">Remind me every</span><select id="rem-every" class="ci rem">${[1, 2, 3, 4, 5, 6, 8, 10, 12].map(n => `<option value="${n}" ${n === w.every ? "selected" : ""}>${n} hour${n > 1 ? "s" : ""}</option>`).join("")}</select></div>
+      <div class="cell"><span class="grow">From</span>${hourSel("rem-start", w.start)}</div>
+      <div class="cell"><span class="grow">Until</span>${hourSel("rem-end", w.end)}</div>`}
+      <button class="cell tintc" data-act="testPush" ${S.ui.remBusy ? "disabled" : ""}>Send a test notification</button>` : ""}
+  </div>${msg ? `<div class="sf" style="color:${S.ui.remOk ? "var(--green)" : "var(--red)"}">${esc(msg)}</div>` : ""}
+  <div class="sf">${isIOS && !isStandalone() ? "On iPhone, reminders only work when Hayati is opened from its Home Screen icon (Share › Add to Home Screen)." : "Reminders arrive even when Hayati is closed. Nothing is sent outside the hours you choose."}</div></div>`;
+}
+async function pushSubscription(create) {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) throw new Error(isIOS && !isStandalone() ? "Open Hayati from its Home Screen icon first (Share › Add to Home Screen), then turn this on." : "This browser can't show notifications.");
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub && create) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(VAPID_PUBLIC) });
+  return sub;
+}
+async function pushCall(path, sub, extra) {
+  if (/^REPLACE/.test(PUSH_URL)) throw new Error("The reminder server isn't connected yet.");
+  const r = await fetch(PUSH_URL + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ subscription: sub.toJSON() }, extra || {})) });
+  const j = await r.json().catch(() => ({})); if (!r.ok || j.ok === false) throw new Error("The reminder server refused it (" + (j.status || r.status) + ")."); return j;
+}
+async function syncWater() {
+  const w = waterCfg(), sub = await pushSubscription(true);
+  await pushCall("/subscribe", sub, { mode: w.mode, times: w.times, every: w.every, start: w.start, end: w.end, tz: new Date().getTimezoneOffset() });
+  S.settings.reminders = Object.assign({}, S.settings.reminders, { water: Object.assign(w, { tz: new Date().getTimezoneOffset() }) }); persist();
+}
+async function setWater(on) {
+  S.ui.remBusy = true; S.ui.remMsg = ""; render();
+  try {
+    if (on) {
+      if (!("Notification" in window)) throw new Error(isIOS && !isStandalone() ? "Open Hayati from its Home Screen icon first (Share › Add to Home Screen), then turn this on." : "This browser can't show notifications.");
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") throw new Error("Notifications are blocked. Allow them in Settings › Notifications › Hayati, then try again.");
+      S.settings.reminders = Object.assign({}, S.settings.reminders, { water: Object.assign(waterCfg(), { on: true }) });
+      await syncWater(); S.ui.remOk = true; S.ui.remMsg = "Water reminders are on.";
+    } else {
+      S.settings.reminders = Object.assign({}, S.settings.reminders, { water: Object.assign(waterCfg(), { on: false }) }); persist();
+      const sub = await pushSubscription(false).catch(() => null);
+      if (sub) { await pushCall("/unsubscribe", sub).catch(() => {}); }
+      S.ui.remOk = true; S.ui.remMsg = "Water reminders are off.";
+    }
+  } catch (e) {
+    if (on) { S.settings.reminders = Object.assign({}, S.settings.reminders, { water: Object.assign(waterCfg(), { on: false }) }); persist(); }
+    S.ui.remOk = false; S.ui.remMsg = e.message || "Couldn't change reminders.";
+  }
+  S.ui.remBusy = false; render();
+}
+// save new reminder settings on the phone and on the server
+function saveWater(w) {
+  S.settings.reminders = Object.assign({}, S.settings.reminders, { water: w }); persist();
+  S.ui.remBusy = true; S.ui.remMsg = ""; render();
+  syncWater().then(() => { S.ui.remOk = true; S.ui.remMsg = "Saved. Your next reminders follow these times."; })
+    .catch(e => { S.ui.remOk = false; S.ui.remMsg = e.message; })
+    .finally(() => { S.ui.remBusy = false; render(); });
+}
+// keep the server's time zone right (Morocco changes clocks around Ramadan)
+async function refreshReminders() {
+  const w = waterCfg(); if (!w.on || w.tz === new Date().getTimezoneOffset()) return;
+  try { await syncWater(); } catch (e) {}
+}
 const S = {
   tab: "today", date: todayKey(), profile: null, days: {}, products: {}, settings: { geminiKey: "", model: "gemini-2.5-flash" },
   ui: { session: null, q: null, gymBusy: false, gymErr: "", dietBusy: false, dietErr: "" },
@@ -707,6 +790,7 @@ function vMe() {
   ${plan && (plan.notes || []).length ? `<div class="sf">${plan.notes.map(esc).join(" ")}</div>` : ""}
   <div style="margin-top:14px" class="btns"><button class="btn ${plan ? "tinted" : ""}" data-act="genDiet" ${S.ui.dietBusy ? "disabled" : ""}>${S.ui.dietBusy ? '<span class="spin"></span> Planning…' : plan ? "Make a new plan" : "Build my diet plan"}</button>
   ${S.ui.dietErr ? `<div class="err">${esc(S.ui.dietErr)}</div>` : ""}</div></div>` : ""}
+  ${remindersSection()}
   <div class="section"><div class="sh">App</div><div class="group icons">
     <button class="cell" data-act="openHealthGuide">${isq("var(--red)", "heart")}<span class="grow">Connect Xiaomi band (Apple Health)</span><span class="chev">›</span></button>
     <button class="cell" data-act="openKey">${isq("var(--indigo)", "key")}<span class="grow">AI Key</span><span class="v">${S.settings.geminiKey ? "Added" : "Not set"}</span><span class="chev">›</span></button>
@@ -1131,6 +1215,21 @@ Spread the training days across the week with sensible rest. Reply with only JSO
     if (!h) { sh.ok = false; sh.msg = "That text doesn't start with HAYATI. Run the shortcut, then paste again."; renderSheet(); return; }
     const got = applyHealth(h); closeSheet(); hud(got.length ? "Imported · " + got.join(" · ") : "Nothing to import", !!got.length);
   },
+  remMode(b) { const w = waterCfg(); if (w.mode === b.dataset.m) return; w.mode = b.dataset.m; saveWater(w); },
+  remAddTime() {
+    const w = waterCfg(), last = w.times[w.times.length - 1] || "07:00";
+    let m = (+last.slice(0, 2) * 60 + +last.slice(3, 5) + 120) % 1440; // two hours after the last one
+    let t = pad(Math.floor(m / 60)) + ":" + pad(m % 60);
+    while (w.times.includes(t)) { m = (m + 30) % 1440; t = pad(Math.floor(m / 60)) + ":" + pad(m % 60); }
+    w.times = sortTimes([...w.times, t]); saveWater(w);
+  },
+  remDelTime(b) { const w = waterCfg(); w.times = w.times.filter((_, i) => i !== +b.dataset.i); saveWater(w); },
+  async testPush() {
+    S.ui.remBusy = true; S.ui.remMsg = ""; render();
+    try { const sub = await pushSubscription(false); if (!sub) throw new Error("Turn reminders off and on again."); await pushCall("/test", sub); S.ui.remOk = true; S.ui.remMsg = "Sent. It should arrive in a few seconds (lock your phone to see it)."; }
+    catch (e) { S.ui.remOk = false; S.ui.remMsg = e.message; }
+    S.ui.remBusy = false; render();
+  },
   saveSleep() {
     const bed = val("s-bed"), wake = val("s-wake"), d = getDay(S.date);
     d.sleep = { bed, wake, hours: sleepHours(bed, wake), quality: S.ui.q || (d.sleep && d.sleep.quality) || 3 };
@@ -1186,6 +1285,14 @@ document.addEventListener("keydown", e => {
 });
 document.addEventListener("change", e => {
   const t = e.target;
+  if (t.id === "rem-water") { setWater(t.checked); return; }
+  if (t.matches(".rem")) {
+    const w = waterCfg();
+    if (w.mode === "times") w.times = sortTimes(w.times.map((x, i) => val("rem-t" + i) || x));
+    else { const every = +val("rem-every"), start = parseInt(val("rem-start"), 10), end = parseInt(val("rem-end"), 10); if (every) w.every = every; if (!isNaN(start)) w.start = start; if (!isNaN(end)) w.end = end; }
+    saveWater(w);
+    return;
+  }
   if (t.matches(".eg") && S.sheet) { ACT.entryGrams(); }
   else if (t.matches(".rg") && S.sheet) { ACT.resultGrams(t); }
   else if (t.matches("[data-file]") && S.sheet) {
@@ -1211,7 +1318,7 @@ window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); instal
 function route() { const h = location.hash.slice(1); S.tab = TITLES[h] ? h : "today"; if (S.sheet) closeSheet(); render(); window.scrollTo(0, 0); }
 window.addEventListener("hashchange", route);
 document.addEventListener("visibilitychange", () => { if (document.hidden && S.sheet && S.sheet.type === "scan") stopScan(); });
-load(); route();
+load(); route(); refreshReminders();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>
