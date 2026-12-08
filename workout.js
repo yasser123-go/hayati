@@ -50,7 +50,20 @@ const W_LIMITS = [["lower_back", "Lower back"], ["knees", "Knees"], ["shoulder",
 const W_MUSCLE_DB = { chest: ["chest"], back: ["lats", "middle back", "lower back"], shoulders: ["shoulders"], biceps: ["biceps"], triceps: ["triceps"], forearms: ["forearms"], abs: ["abdominals"], glutes: ["glutes"], quads: ["quadriceps"], hamstrings: ["hamstrings"], calves: ["calves"], traps: ["traps", "neck"] };
 // odd or higher-risk movements kept out of suggestions
 const RISKY = /neck press|guillotine|behind (the )?neck|around the worlds|bradford|chain|jefferson|good morning off pins|kipping|sled|tire|atlas|log lift|yoke|keg|car /i;
-const W_STEPS = ["goal", "body", "level", "days", "time", "place", "length", "cardio", "weak", "focus", "limits", "review"];
+// muscles the client can pick for each training day, and which library muscles they map to
+const W_DAYMUSCLES = [["chest", "Chest"], ["front_delts", "Front shoulders"], ["side_delts", "Side shoulders"], ["rear_delts", "Rear shoulders"], ["lats", "Back · lats (width)"], ["upper_back", "Upper back (thickness)"], ["traps", "Traps"], ["lower_back", "Lower back"], ["biceps", "Biceps"], ["triceps", "Triceps"], ["forearms", "Forearms"], ["abs", "Abs / core"], ["glutes", "Glutes"], ["quads", "Quads"], ["hamstrings", "Hamstrings"], ["calves", "Calves"], ["adductors", "Inner thighs"], ["cardio", "Cardio / conditioning"]];
+const W_DAYMUSCLE_DB = { chest: ["chest"], front_delts: ["shoulders"], side_delts: ["shoulders"], rear_delts: ["shoulders", "middle back"], lats: ["lats"], upper_back: ["middle back", "traps"], traps: ["traps"], lower_back: ["lower back"], biceps: ["biceps"], triceps: ["triceps"], forearms: ["forearms"], abs: ["abdominals"], glutes: ["glutes"], quads: ["quadriceps"], hamstrings: ["hamstrings"], calves: ["calves"], adductors: ["adductors", "abductors"], cardio: [] };
+const W_PRESETS = [
+  ["push", "Push", ["chest", "front_delts", "side_delts", "triceps"]],
+  ["pull", "Pull", ["lats", "upper_back", "rear_delts", "biceps"]],
+  ["legs", "Legs", ["quads", "hamstrings", "glutes", "calves"]],
+  ["upper", "Upper body", ["chest", "lats", "upper_back", "front_delts", "side_delts", "biceps", "triceps"]],
+  ["lower", "Lower body", ["quads", "hamstrings", "glutes", "calves", "abs"]],
+  ["full", "Full body", ["chest", "lats", "quads", "hamstrings", "side_delts", "abs"]],
+  ["arms", "Arms & shoulders", ["biceps", "triceps", "side_delts", "rear_delts", "forearms"]],
+  ["chest_back", "Chest & back", ["chest", "lats", "upper_back"]],
+  ["cardio", "Cardio & core", ["cardio", "abs"]]];
+const W_STEPS = ["goal", "body", "level", "days", "muscles", "time", "place", "length", "cardio", "weak", "focus", "limits", "review"];
 const label = (list, v) => { const x = list.find(o => o[0] === v); return x ? x[1] : ""; };
 const labels = (list, vs) => (vs || []).map(v => label(list, v)).filter(Boolean);
 
@@ -59,7 +72,7 @@ function defaultAnswers() {
   return Object.assign({
     goal: p.goal === "cut" ? "fat_loss" : p.goal === "bulk" ? "muscle" : p.goal === "maintain" ? "recomp" : "",
     sex: p.sex || "male", age: p.age || "", height: p.height || "", weight: p.weight || "",
-    level: "", days: [], time: "", place: "", equip: [], length: 0, cardio: "", weak: [], focus: [], limits: [], note: ""
+    level: "", days: [], splitMode: "", split: {}, time: "", place: "", equip: [], length: 0, cardio: "", weak: [], focus: [], limits: [], note: ""
   }, clone(t));
 }
 
@@ -79,6 +92,7 @@ function wizValid(step, a) {
     case "body": return +a.age > 0 && +a.height > 0 && +a.weight > 0;
     case "level": return !!a.level;
     case "days": return a.days.length > 0;
+    case "muscles": return a.splitMode === "coach" || (a.splitMode === "mine" && a.days.every(d => ((a.split || {})[d] || []).length));
     case "time": return !!a.time;
     case "place": return !!a.place;
     case "length": return +a.length > 0;
@@ -105,6 +119,18 @@ function wizSheet(sh) {
       <div class="sh" style="padding-left:4px">Exact days</div><div class="chipset">${W_DAYS.map(d => `<button class="tchip ${a.days.includes(d) ? "on" : ""}" data-act="wToggle" data-k="days" data-v="${d}">${d}</button>`).join("")}</div>
       <div class="sf" style="padding-left:4px">${a.days.length ? `${a.days.length} day${a.days.length > 1 ? "s" : ""} a week: ${a.days.join(", ")}` : "Choose at least one day."}${a.days.length === 7 ? " One day will be light recovery." : ""}</div>`;
   }
+  else if (step === "muscles") {
+    q = "What do you want to train each day?";
+    sub = a.splitMode === "mine" ? "Tap a quick option or pick muscles one by one. Your program will train exactly these." : "Choose the muscles yourself, or let your coach build the best split.";
+    body = `<div class="seg" style="margin-bottom:16px">${[["mine", "I'll choose"], ["coach", "Let my coach decide"]].map(([v, l]) => `<button data-act="wSplitMode" data-v="${v}" class="${a.splitMode === v ? "on" : ""}">${l}</button>`).join("")}</div>`;
+    if (a.splitMode === "mine") body += a.days.map(d => {
+      const sel = (a.split || {})[d] || [];
+      return `<div class="daybox"><div class="dayhead"><b>${d}</b><span>${sel.length ? esc(labels(W_DAYMUSCLES, sel).join(" · ")) : "Nothing chosen yet"}</span></div>
+        <div class="chipset presets">${W_PRESETS.map(([k, l, ms]) => `<button class="tchip sm ${sel.length && ms.length === sel.length && ms.every(m => sel.includes(m)) ? "on" : ""}" data-act="wDayPreset" data-d="${d}" data-p="${k}">${esc(l)}</button>`).join("")}</div>
+        <div class="chipset">${W_DAYMUSCLES.map(([v, l]) => `<button class="tchip sm mus ${sel.includes(v) ? "on" : ""}" data-act="wDayMuscle" data-d="${d}" data-v="${v}">${esc(l)}</button>`).join("")}</div></div>`;
+    }).join("");
+    else if (a.splitMode === "coach") body += `<div class="note" style="margin:0 4px">Your coach will pick the best split for ${a.days.length} day${a.days.length > 1 ? "s" : ""} and your goal.</div>`;
+  }
   else if (step === "time") { q = "When do you usually train?"; body = optList("time", W_TIMES, a); }
   else if (step === "place") {
     q = "Where do you train?"; body = optList("place", W_PLACES, a);
@@ -123,6 +149,7 @@ function wizSheet(sh) {
     const rows = [
       ["goal", "Goal", label(W_GOALS, a.goal)], ["body", "You", `${a.sex === "female" ? "Female" : "Male"}, ${a.age} y, ${a.height} cm, ${a.weight} kg`],
       ["level", "Level", label(W_LEVELS, a.level)], ["days", "Days", `${a.days.length}/week · ${a.days.join(", ")}`],
+      ["muscles", "Each day", a.splitMode === "mine" ? a.days.map(d => `${d}: ${labels(W_DAYMUSCLES, (a.split || {})[d]).join(", ")}`).join(" · ") : "Coach decides"],
       ["time", "Time", label(W_TIMES, a.time)], ["place", "Place", label(W_PLACES, a.place) + (a.place !== "gym" && a.equip.length ? " · " + labels(W_EQUIP, a.equip).join(", ") : "")],
       ["length", "Session", a.length + " min"], ["cardio", "Cardio", label(W_CARDIO, a.cardio)],
       ["weak", "Weak muscles", labels(W_MUSCLES, a.weak).join(", ") || "None"], ["focus", "Focus", labels(W_MUSCLES, a.focus).join(", ") || "Balanced"],
@@ -175,7 +202,10 @@ CLIENT
 - Main goal: ${goal}
 - Experience: ${label(W_LEVELS, a.level)}
 - Trains ${a.days.length} day(s) per week, on: ${a.days.join(", ")}. Make EXACTLY one session for each of these weekdays, using these exact weekday codes.
-- Trains: ${label(W_TIMES, a.time)}
+${a.splitMode === "mine" ? `- The client chose EXACTLY which muscles to train on each day. Follow this strictly: every exercise in a session must have one of that day's muscles as its MAIN muscle, never add other muscle groups to a day, and name each session after its muscles.
+${a.days.map(d => `  • ${d}: ${labels(W_DAYMUSCLES, (a.split || {})[d]).join(", ")}`).join("\n")}
+  (Front/side/rear shoulders all count as "shoulders" in the library: pick presses for front, lateral raises for side, reverse flyes / face pulls for rear. "Cardio / conditioning" means a cardio block or conditioning exercises.)
+` : ""}- Trains: ${label(W_TIMES, a.time)}
 - Where: ${label(W_PLACES, a.place)}${a.place !== "gym" ? `; equipment: ${labels(W_EQUIP, a.equip).join(", ") || "none"}` : ""}
 - Session length: ${a.length} minutes including warm-up${a.cardio === "after" || a.cardio === "before" || a.cardio === "hiit" ? " and cardio" : ""}
 - Cardio preference: ${label(W_CARDIO, a.cardio)}
@@ -184,7 +214,7 @@ CLIENT
 - Pain / injuries to protect: ${labels(W_LIMITS, a.limits).join(", ") || "none"}${a.note ? `; notes: ${JSON.stringify(a.note)}` : ""}
 
 RULES
-- Choose the best split for the number of days and the goal (1 day: full body; 2: full body A/B; 3: full body or push/pull/legs; 4: upper/lower; 5: upper/lower + push/pull/legs or similar; 6: push/pull/legs twice; 7: six training days + one light recovery/mobility/cardio day).
+- ${a.splitMode === "mine" ? "Keep the client's own split above. Distribute sets so weak and focus muscles get more volume within it." : "Choose the best split for the number of days and the goal"} (1 day: full body; 2: full body A/B; 3: full body or push/pull/legs; 4: upper/lower; 5: upper/lower + push/pull/legs or similar; 6: push/pull/legs twice; 7: six training days + one light recovery/mobility/cardio day).
 - Number of exercises per session: about 4 for 30 min, 5 for 45, 6 for 60, 7 for 75, 8 for 90 (fewer if cardio takes time).
 - Big compound lifts first, isolation after. Weak muscles go first in their session and get trained twice a week with an extra set. Focus areas get extra volume.
 - Reps and rest by goal: strength 3–6 reps, rest 150–240 s; muscle 6–12 reps, rest 90–120 s for compounds, 60–90 s for isolation; fat loss / recomposition 8–15 reps, rest 45–90 s; endurance / health 12–20 reps, rest 30–60 s.
@@ -215,7 +245,16 @@ function cleanPlan(R, a, pool) {
       return { id: m ? m.id : "", name: m ? m.n : String(e.name || "Exercise"), sets: clamp(Math.round(+e.sets || 3), 1, 8), repMin, repMax, rest: clamp(Math.round(+e.rest || 90), 20, 300), rir: clamp(Math.round(+e.rir || 2), 0, 4), tip: String(e.tip || "") };
     });
     const c = d.cardio && d.cardio.type ? { type: String(d.cardio.type), minutes: +d.cardio.minutes || 0, intensity: String(d.cardio.intensity || ""), when: String(d.cardio.when || "") } : null;
-    return { weekday: a.days[i], title: String(d.title || "Session " + (i + 1)), focus: (Array.isArray(d.focus) ? d.focus : []).map(String).slice(0, 4), minutes: +d.minutes || a.length, warmup: String(d.warmup || ""), exercises: exs, cardio: c };
+    const mine = a.splitMode === "mine" ? ((a.split || {})[a.days[i]] || []) : null;
+    let list = exs, focus = (Array.isArray(d.focus) ? d.focus : []).map(String).slice(0, 4);
+    if (mine && mine.length) {
+      // safety net: drop exercises whose main muscle isn't one the client chose for this day
+      const allowed = new Set(mine.flatMap(m => W_DAYMUSCLE_DB[m] || [])), cardioOk = mine.includes("cardio");
+      const kept = exs.filter(e => { const x = exById(e.id); return !x || allowed.has(x.m[0]) || (cardioOk && (x.cat === "cardio" || x.cat === "plyometrics")); });
+      if (kept.length >= Math.min(2, exs.length)) list = kept;
+      focus = labels(W_DAYMUSCLES, mine);
+    }
+    return { weekday: a.days[i], title: String(d.title || "Session " + (i + 1)), focus, minutes: +d.minutes || a.length, warmup: String(d.warmup || ""), exercises: list, cardio: c };
   });
   return { name: String(R.name || "My program"), split: String(R.split || ""), summary: String(R.summary || ""), tips: (Array.isArray(R.tips) ? R.tips : []).map(String).slice(0, 5), days, built: Date.now() };
 }
@@ -456,6 +495,13 @@ const WORKOUT_ACT = {
   },
   wToggle(b) { const sh = S.sheet, k = b.dataset.k, v = b.dataset.v, arr = sh.a[k] = sh.a[k] || []; const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); if (k === "days") arr.sort((x, y) => W_DAYS.indexOf(x) - W_DAYS.indexOf(y)); renderSheet(); },
   wDayCount(b) { S.sheet.a.days = W_DAY_PRESETS[+b.dataset.n].slice(); renderSheet(); },
+  wSplitMode(b) { const a = S.sheet.a; a.splitMode = b.dataset.v; a.split = a.split || {}; renderSheet(); },
+  wDayMuscle(b) {
+    const a = S.sheet.a, d = b.dataset.d, v = b.dataset.v; a.split = a.split || {};
+    const arr = a.split[d] = (a.split[d] || []).slice(), i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v);
+    a.split[d] = W_DAYMUSCLES.map(x => x[0]).filter(m => arr.includes(m)); renderSheet();
+  },
+  wDayPreset(b) { const a = S.sheet.a, p = W_PRESETS.find(x => x[0] === b.dataset.p); a.split = a.split || {}; a.split[b.dataset.d] = p[2].slice(); renderSheet(); },
   wNext() { const sh = S.sheet; wReadBody(sh); if (!wizValid(W_STEPS[sh.step], sh.a)) { if (W_STEPS[sh.step] === "body") hud("Fill in age, height and weight", false); return; } sh.step = sh.back != null ? sh.back : sh.step + 1; sh.back = null; renderSheet(); },
   wBack() { const sh = S.sheet; wReadBody(sh); sh.back = null; sh.step = Math.max(0, sh.step - 1); renderSheet(); },
   wGoto(b) { const sh = S.sheet; sh.back = W_STEPS.length - 1; sh.step = +b.dataset.s; renderSheet(); },
@@ -531,6 +577,12 @@ const WORKOUT_ACT = {
 .chipset{display:flex;flex-wrap:wrap;gap:8px}
 .tchip{border:0;padding:10px 16px;border-radius:20px;background:var(--cell);font-size:15px;font-weight:500;cursor:pointer;color:var(--label)}
 .tchip.on{background:var(--tint);color:#fff}
+.tchip.sm{padding:7px 12px;font-size:14px;border-radius:16px}
+.daybox{background:var(--cell);border-radius:14px;padding:12px;margin-bottom:12px;display:flex;flex-direction:column;gap:10px}
+.daybox .tchip{background:var(--cell2)}.daybox .tchip.on{background:var(--tint)}
+.daybox .presets .tchip.on{background:var(--indigo)}
+.dayhead{display:flex;align-items:baseline;gap:10px}.dayhead b{font-size:17px}.dayhead span{font-size:13px;color:var(--label2);min-width:0}
+.presets{padding-bottom:10px;border-bottom:1px solid var(--sep)}
 .wq{font-size:28px;font-weight:700;letter-spacing:-.025em;margin:4px 4px 6px;line-height:1.15;text-wrap:balance}
 .wprog{height:4px;background:var(--fill);border-radius:2px;margin:2px 0 14px;overflow:hidden}.wprog i{display:block;height:100%;background:var(--tint);border-radius:2px;transition:width .3s}
 .wnav{display:flex;gap:10px;margin-top:24px}
