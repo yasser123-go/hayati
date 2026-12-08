@@ -367,7 +367,8 @@ function introCard() {
     <div style="font-size:24px;font-weight:700;letter-spacing:-.02em">Your personal training program</div>
     <div class="note">Answer a few questions and your coach builds a program made for your body, your goal and your week.</div>
     <div class="wlist">${["Built from your goal, level, schedule and equipment", "A picture and how-to for every exercise", "Log weight, sets and reps while you train", "Your coach tells you when to add 2.5 or 5 kg, and how long to rest"].map(t => `<div><span>${ICON.check}</span>${t}</div>`).join("")}</div>
-    <button class="btn" data-act="wStart">Build my program</button></div></div>
+    <button class="btn" data-act="wStart">Build my program</button>
+    <button class="btn gray" data-act="pNew">Build it myself (no AI)</button></div></div>
     <div class="sf">Takes about 1 minute. Uses your free AI key from Profile.</div></div>`;
 }
 function vGym() {
@@ -402,7 +403,11 @@ function vGym() {
   ${plan.summary || plan.tips.length ? `<div class="section"><div class="sh">Coach notes</div><div class="group">
     ${plan.summary ? `<div class="cell"><div class="s" style="font-size:15px;color:var(--label)">${esc(plan.summary)}</div></div>` : ""}
     ${plan.tips.map(t => `<div class="cell"><span style="color:var(--indigo)">💡</span><div class="s" style="font-size:15px;color:var(--label)">${esc(t)}</div></div>`).join("")}</div></div>` : ""}
-  <div class="section"><div class="group icons"><button class="cell" data-act="wStart">${isq("var(--tint)", "sync")}<span class="grow">Change my answers and rebuild</span><span class="chev">›</span></button></div></div>`;
+  <div class="section"><div class="sh">Program</div><div class="group icons">
+    <button class="cell" data-act="pEdit">${isq("var(--orange)", "pencil")}<div class="grow"><div class="t">Edit my program manually</div><div class="s">Days, exercises, sets, reps and rest</div></div><span class="chev">›</span></button>
+    <button class="cell" data-act="wStart">${isq("var(--tint)", "sync")}<div class="grow"><div class="t">Change my answers and rebuild</div><div class="s">Your coach makes a new program</div></div><span class="chev">›</span></button>
+    <button class="cell" data-act="pDelAsk">${isq("var(--red)", "trash")}<span class="grow danger">Delete program</span></button>
+  </div></div>`;
 }
 function cardioCell(c, d) {
   return `<div class="cell"><span style="font-size:20px">🏃</span><div class="grow"><div class="t" style="font-weight:600">${esc(c.type)}</div><div class="s">${c.minutes ? c.minutes + " min · " : ""}${esc(c.intensity)}${c.when ? " · " + esc(c.when) : ""}</div></div>
@@ -463,11 +468,87 @@ function swapSheet(sh) {
   return sheetFrame("Swap Exercise", `<p class="note" style="margin:0 4px 14px">Replacing <b>${esc(ex.name)}</b>. Same sets, reps and rest.</p>
     <div class="group">${alts.length ? alts.map(x => `<button class="cell" data-act="wSwapTo" data-id="${esc(x.id)}">${exPics(x.id).replace("<button", "<span").replace("</button>", "</span>").replace(/data-act="wView"[^>]*/, "")}<div class="grow"><div class="t" style="font-weight:600">${esc(x.n)}</div><div class="s">${esc([...x.m, x.eq].join(" · "))}</div></div><span class="chev">›</span></button>`).join("") : `<div class="cell"><span class="note">No alternatives found for your equipment.</span></div>`}</div>`);
 }
-const WORKOUT_SHEETS = { wiz: wizSheet, exview: exViewSheet, swap: swapSheet };
+/* ---------- delete + manual editor ---------- */
+function delSheet() {
+  const plan = S.profile && S.profile.plan;
+  return sheetFrame("Delete Program", `<div style="text-align:center;padding:8px 8px 18px"><div style="font-size:44px">🗑️</div>
+    <h2 class="wq" style="margin:8px 0">Are you sure you want to delete your program?</h2>
+    <p class="note" style="margin:0">“${esc(plan ? plan.name : "")}” will be removed. Your logged workouts and weights stay saved. This can't be undone.</p></div>
+    <div class="btns"><button class="btn" style="background:var(--red)" data-act="pDelYes">Yes, delete it</button><button class="btn gray" data-act="closeSheet">No, keep it</button></div>`);
+}
+const newDay = wd => ({ weekday: wd, title: "New session", focus: [], minutes: 60, warmup: "", exercises: [], cardio: null });
+function peditSheet() {
+  const st = S.ui.pedit, plan = st.plan, di = Math.min(st.di, plan.days.length - 1), day = plan.days[di];
+  const used = new Set(plan.days.map(d => d.weekday));
+  const tabs = `<div class="dchips" style="margin-bottom:14px">${plan.days.map((d, i) => `<button class="dchip ${i === di ? "on" : ""}" data-act="pDay" data-i="${i}"><b>${esc(d.weekday)}</b><span>${esc(d.title || "Session")}</span></button>`).join("")}
+    ${plan.days.length < 7 ? `<button class="dchip add" data-act="pAddDay"><b>New</b><span>+ Add day</span></button>` : ""}</div>`;
+  if (!day) return sheetFrame("Edit Program", tabs + `<div class="note">No days yet. Add one above.</div>`, `<button class="navbtn" data-act="pSave" style="font-weight:600">Save</button>`);
+  const exRows = day.exercises.map((e, x) => `<div class="cell pex">
+      <div class="pexhead">${e.id ? `<img src="${exImg(e.id, 0)}" alt="" loading="lazy">` : `<span class="noimgs"><svg viewBox="0 0 24 24">${ICON.dumbbell}</svg></span>`}
+        <div class="grow" style="min-width:0"><div class="t" style="font-weight:600">${x + 1}. ${esc(e.name)}</div>${exById(e.id) ? `<div class="s">${esc(exById(e.id).m.join(", "))}</div>` : `<div class="s">Custom exercise</div>`}</div>
+        <button class="mini" data-act="pMove" data-x="${x}" data-d="-1" aria-label="Move up" ${x === 0 ? "disabled" : ""}>↑</button>
+        <button class="mini" data-act="pMove" data-x="${x}" data-d="1" aria-label="Move down" ${x === day.exercises.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="del" data-act="pDelEx" data-x="${x}" aria-label="Remove ${esc(e.name)}">${ICON.minus}</button></div>
+      <div class="pfields">
+        <label>Sets<input class="pe" data-k="sets" data-x="${x}" type="number" inputmode="numeric" value="${e.sets}"></label>
+        <label>Reps<span class="rr"><input class="pe" data-k="repMin" data-x="${x}" type="number" inputmode="numeric" value="${e.repMin}">–<input class="pe" data-k="repMax" data-x="${x}" type="number" inputmode="numeric" value="${e.repMax}"></span></label>
+        <label>Rest (s)<input class="pe" data-k="rest" data-x="${x}" type="number" inputmode="numeric" step="15" value="${e.rest}"></label>
+      </div>
+      <input class="pe pnote" data-k="tip" data-x="${x}" placeholder="Note or cue (optional)" value="${esc(e.tip || "")}"></div>`).join("");
+  const body = `<div class="section"><div class="group"><div class="cell"><span class="grow">Program name</span><input class="pe ci" data-k="pname" style="width:60%" value="${esc(plan.name)}"></div></div></div>
+    ${tabs}
+    <div class="section"><div class="sh">This day</div><div class="group">
+      <div class="cell"><span class="grow">Day</span><select class="pe ci" data-k="weekday">${W_DAYS.map(w => `<option value="${w}" ${w === day.weekday ? "selected" : ""} ${w !== day.weekday && used.has(w) ? "disabled" : ""}>${w}${w !== day.weekday && used.has(w) ? " (taken)" : ""}</option>`).join("")}</select></div>
+      <div class="cell"><span class="grow">Name</span><input class="pe ci" data-k="title" style="width:60%" value="${esc(day.title)}" placeholder="e.g. Push · Chest & Triceps"></div>
+      <div class="cell"><input class="pe full" data-k="warmup" value="${esc(day.warmup || "")}" placeholder="Warm-up (optional)"></div>
+      <div class="cell"><span class="grow">Cardio</span><input class="pe ci" data-k="ctype" style="width:45%" value="${esc(day.cardio ? day.cardio.type : "")}" placeholder="e.g. Incline walk"><input class="pe ci" data-k="cmin" style="width:46px" type="number" inputmode="numeric" value="${day.cardio && day.cardio.minutes ? day.cardio.minutes : ""}" placeholder="min"></div>
+    </div></div>
+    <div class="section"><div class="sh"><span>Exercises</span><span>${day.exercises.length}</span></div><div class="group">${exRows || `<div class="cell"><span class="note">No exercises yet.</span></div>`}
+      <button class="cell tintc" data-act="pAddEx">+ Add exercise</button></div></div>
+    <div class="btns"><button class="btn" data-act="pSave">Save program</button>
+      ${plan.days.length > 1 ? `<button class="btn gray" style="color:var(--red)" data-act="pDelDay">Remove ${esc(day.weekday)} from the program</button>` : ""}</div>`;
+  return sheetFrame("Edit Program", body, `<button class="navbtn" data-act="pSave" style="font-weight:600">Save</button>`);
+}
+const LIB_MUSCLES = ["chest", "shoulders", "lats", "middle back", "lower back", "traps", "biceps", "triceps", "forearms", "abdominals", "glutes", "quadriceps", "hamstrings", "calves", "adductors"];
+function libResults(q, m) {
+  if (!EXDB) return `<div class="cell" style="gap:12px;justify-content:center"><span class="spin"></span><span class="note">Loading exercises…</span></div>`;
+  const words = normName(q).split(" ").filter(Boolean);
+  const hits = EXDB.filter(e => (!m || e.m.includes(m)) && words.every(w => normName(e.n).includes(w))).sort((x, y) => (RISKY.test(x.n) - RISKY.test(y.n)) || x.n.length - y.n.length).slice(0, 40);
+  const custom = q.trim() ? `<button class="cell tintc" data-act="pPickCustom">+ Add “${esc(q.trim())}” as my own exercise</button>` : "";
+  return (hits.length ? hits.map(e => `<button class="cell" data-act="pPick" data-id="${esc(e.id)}"><img class="thumb" src="${exImg(e.id, 0)}" alt="" loading="lazy"><div class="grow" style="min-width:0"><div class="t" style="font-weight:600">${esc(e.n)}</div><div class="s">${esc([...e.m, e.eq].join(" · "))}</div></div><span class="chev">+</span></button>`).join("") : `<div class="cell"><span class="note">No exercise found.</span></div>`) + custom;
+}
+function paddSheet(sh) {
+  return sheetFrame("Add Exercise", `<div class="group" style="margin-bottom:12px"><div class="cell"><input id="psearch" class="full" placeholder="Search, e.g. bench, curl, squat" value="${esc(sh.q || "")}" autocomplete="off"></div></div>
+    <div class="dchips" style="margin-bottom:12px"><button class="tchip sm ${!sh.m ? "on" : ""}" data-act="pFilter" data-m="">All</button>${LIB_MUSCLES.map(m => `<button class="tchip sm ${sh.m === m ? "on" : ""}" data-act="pFilter" data-m="${m}">${esc(m)}</button>`).join("")}</div>
+    <div class="group" id="presults">${libResults(sh.q || "", sh.m || "")}</div>`).replace('data-act="closeSheet">Cancel', 'data-act="pBack">Back');
+}
+const WORKOUT_SHEETS = { wiz: wizSheet, exview: exViewSheet, swap: swapSheet, pdel: delSheet, pedit: peditSheet, padd: paddSheet };
+// live search while typing (only the results list redraws, so the keyboard stays open)
+document.addEventListener("input", e => {
+  if (e.target.id !== "psearch" || !S.sheet || S.sheet.type !== "padd") return;
+  S.sheet.q = e.target.value; const box = document.getElementById("presults"); if (box) box.innerHTML = libResults(S.sheet.q, S.sheet.m || "");
+});
 
 /* ---------- inputs ---------- */
 // typing kg/reps saves quietly (no re-render) so the keyboard can move to the next field
 function workoutChange(t) {
+  if (t.classList && t.classList.contains("pe") && S.ui.pedit) {
+    const st = S.ui.pedit, day = st.plan.days[st.di], k = t.dataset.k, x = +t.dataset.x, v = t.value;
+    if (k === "pname") st.plan.name = v.trim() || "My program";
+    else if (k === "weekday") { day.weekday = v; renderSheet(); }
+    else if (k === "title") day.title = v.trim();
+    else if (k === "warmup") day.warmup = v.trim();
+    else if (k === "ctype" || k === "cmin") {
+      const type = k === "ctype" ? v.trim() : (day.cardio ? day.cardio.type : ""), min = k === "cmin" ? (+v || 0) : (day.cardio ? day.cardio.minutes : 0);
+      day.cardio = type ? Object.assign({ intensity: "", when: "after weights" }, day.cardio || {}, { type, minutes: min }) : null;
+    }
+    else if (day.exercises[x]) {
+      const e = day.exercises[x];
+      if (k === "tip") e.tip = v.trim();
+      else { const n = Math.round(parseFloat(v)); if (!isNaN(n)) e[k] = k === "sets" ? clamp(n, 1, 10) : k === "rest" ? clamp(n, 0, 600) : clamp(n, 1, 100); }
+    }
+    return true;
+  }
   if (!t.classList || !t.classList.contains("wkin")) return false;
   const plan = S.profile && S.profile.plan, idx = plan ? sessionIndex(plan) : -1; if (idx < 0) return true;
   const ex = plan.days[idx].exercises[+t.dataset.e]; if (!ex) return true;
@@ -562,7 +643,45 @@ const WORKOUT_ACT = {
     hud(`Workout saved · ${sets} sets · ${Math.round(vol).toLocaleString()} kg`);
   },
   wRestAdd(b) { if (S.ui.rest) { S.ui.rest.end += +b.dataset.s * 1000; S.ui.rest.total = Math.max(1, S.ui.rest.total + +b.dataset.s); if (!restTick) restTick = setInterval(drawRest, 250); drawRest(); } },
-  wRestSkip() { stopRest(); }
+  wRestSkip() { stopRest(); },
+  /* delete */
+  pDelAsk() { openSheet({ type: "pdel" }); },
+  pDelYes() { const prof = clone(S.profile); delete prof.plan; S.ui.session = null; stopRest(); closeSheet(); saveProfile(prof); hud("Program deleted"); },
+  /* manual editor */
+  pEdit() { S.ui.pedit = { plan: clone(S.profile.plan), di: Math.max(0, sessionIndex(S.profile.plan)) }; openSheet({ type: "pedit" }); if (!EXDB) loadExDb().then(() => { if (S.sheet && S.sheet.type === "pedit") renderSheet(); }).catch(() => {}); },
+  pNew() {
+    const wd = WD[parseKey(S.date).getDay()];
+    S.ui.pedit = { plan: { name: "My program", split: "Custom", summary: "", tips: [], days: [newDay(wd)], built: Date.now(), manual: true }, di: 0 };
+    openSheet({ type: "pedit" }); if (!EXDB) loadExDb().catch(() => {});
+  },
+  pDay(b) { S.ui.pedit.di = +b.dataset.i; renderSheet(); },
+  pAddDay() { const st = S.ui.pedit, used = new Set(st.plan.days.map(d => d.weekday)), wd = W_DAYS.find(w => !used.has(w)); if (!wd) return; st.plan.days.push(newDay(wd)); st.plan.days.sort((a, b) => W_DAYS.indexOf(a.weekday) - W_DAYS.indexOf(b.weekday)); st.di = st.plan.days.findIndex(d => d.weekday === wd); renderSheet(); },
+  pDelDay() { const st = S.ui.pedit; if (st.plan.days.length < 2) return; st.plan.days.splice(st.di, 1); st.di = Math.max(0, st.di - 1); renderSheet(); },
+  pMove(b) { const ex = S.ui.pedit.plan.days[S.ui.pedit.di].exercises, x = +b.dataset.x, y = x + +b.dataset.d; if (y < 0 || y >= ex.length) return; [ex[x], ex[y]] = [ex[y], ex[x]]; renderSheet(); },
+  pDelEx(b) { S.ui.pedit.plan.days[S.ui.pedit.di].exercises.splice(+b.dataset.x, 1); renderSheet(); },
+  pAddEx() { openSheet({ type: "padd", q: "", m: "" }); if (!EXDB) loadExDb().then(() => { if (S.sheet && S.sheet.type === "padd") renderSheet(); }).catch(() => {}); setTimeout(() => { const el = document.getElementById("psearch"); if (el) el.focus(); }, 400); },
+  pFilter(b) { S.sheet.m = b.dataset.m; S.sheet.q = val("psearch"); renderSheet(); },
+  pBack() { openSheet({ type: "pedit" }); },
+  pPick(b) {
+    const x = exById(b.dataset.id); if (!x) return;
+    const g = ((S.profile && S.profile.training) || {}).goal, goalReps = g === "strength" ? [4, 6] : g === "fat_loss" ? [10, 15] : [8, 12];
+    S.ui.pedit.plan.days[S.ui.pedit.di].exercises.push({ id: x.id, name: x.n, sets: 3, repMin: goalReps[0], repMax: goalReps[1], rest: x.mech === "compound" ? 120 : 75, rir: 2, tip: "" });
+    openSheet({ type: "pedit" }); hud("Added " + x.n);
+  },
+  pPickCustom() {
+    const name = (S.sheet.q || val("psearch")).trim(); if (!name) return;
+    S.ui.pedit.plan.days[S.ui.pedit.di].exercises.push({ id: "", name, sets: 3, repMin: 8, repMax: 12, rest: 90, rir: 2, tip: "" });
+    openSheet({ type: "pedit" }); hud("Added " + name);
+  },
+  pSave() {
+    const st = S.ui.pedit, plan = st.plan;
+    const days = plan.days.map(d => d.weekday); if (new Set(days).size !== days.length) { hud("Two sessions on the same day. Change one.", false); return; }
+    plan.days.forEach(d => { d.title = d.title || "Session"; d.exercises.forEach(e => { e.repMax = Math.max(e.repMin, e.repMax); }); });
+    plan.days.sort((a, b) => W_DAYS.indexOf(a.weekday) - W_DAYS.indexOf(b.weekday));
+    plan.edited = Date.now();
+    const prof = Object.assign({}, S.profile || {}, { plan: clone(plan) });
+    S.ui.pedit = null; S.ui.session = null; closeSheet(); saveProfile(prof); hud("Program saved");
+  }
 };
 
 /* ---------- styles ---------- */
@@ -583,6 +702,19 @@ const WORKOUT_ACT = {
 .daybox .presets .tchip.on{background:var(--indigo)}
 .dayhead{display:flex;align-items:baseline;gap:10px}.dayhead b{font-size:17px}.dayhead span{font-size:13px;color:var(--label2);min-width:0}
 .presets{padding-bottom:10px;border-bottom:1px solid var(--sep)}
+.dchip.add{background:transparent;border:1.5px dashed var(--fill2)}.dchip.add span{color:var(--tint)}
+.pex{flex-direction:column;align-items:stretch;gap:10px;padding-block:12px}
+.pexhead{display:flex;align-items:center;gap:10px}
+.pexhead img,.pexhead .noimgs,.thumb{width:48px;height:48px;border-radius:10px;object-fit:cover;background:#fff;flex:none}
+.pexhead .noimgs{display:flex;align-items:center;justify-content:center;background:var(--fill)}
+.pexhead .noimgs svg{width:24px;height:24px;stroke:var(--label3);fill:none;stroke-width:1.8;stroke-linecap:round}
+.mini{width:30px;height:30px;border-radius:8px;border:0;background:var(--fill);cursor:pointer;font-size:15px;color:var(--label);flex:none}
+.mini:disabled{opacity:.3}
+.pfields{display:grid;grid-template-columns:64px 1fr 84px;gap:8px}
+.pfields label{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:600;color:var(--label2);text-transform:uppercase;letter-spacing:.03em;min-width:0}
+.pfields input,.pnote{background:var(--cell2);border:0;border-radius:8px;padding:8px;text-align:center;width:100%;min-width:0;font-weight:600;outline:none;font-size:16px}
+.pfields .rr{display:flex;align-items:center;gap:4px;color:var(--label2)}
+.pnote{text-align:left;font-weight:400;font-size:15px}
 .wq{font-size:28px;font-weight:700;letter-spacing:-.025em;margin:4px 4px 6px;line-height:1.15;text-wrap:balance}
 .wprog{height:4px;background:var(--fill);border-radius:2px;margin:2px 0 14px;overflow:hidden}.wprog i{display:block;height:100%;background:var(--tint);border-radius:2px;transition:width .3s}
 .wnav{display:flex;gap:10px;margin-top:24px}
