@@ -213,6 +213,7 @@ a.cell{color:inherit;text-decoration:none}
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" hidden></div>
 <div class="hud" id="hud"></div>
 
+<script src="workout.js"></script>
 <script>
 "use strict";
 /* ================= helpers ================= */
@@ -615,10 +616,11 @@ function ringsSvg(list) {
 function vToday() {
   const p = S.profile, T = targets(p), d = getDay(S.date), tot = dayTotals(d);
   const waterGoal = (p && p.water) || 8;
-  const prog = p && p.program, wd = WD[parseKey(S.date).getDay()];
+  const prog = p && p.plan, wd = WD[parseKey(S.date).getDay()];
   const session = prog && (prog.days || []).find(x => x.weekday === wd);
-  const sets = (d.workouts || []).reduce((s, w) => s + (w.sets || []).length, 0);
-  const volume = (d.workouts || []).reduce((s, w) => s + (w.sets || []).reduce((a, x) => a + x.w * x.r, 0), 0);
+  const doneSets = w => (w.sets || []).filter(x => x.done !== false && x.r > 0);
+  const sets = (d.workouts || []).reduce((s, w) => s + doneSets(w).length, 0);
+  const volume = (d.workouts || []).reduce((s, w) => s + doneSets(w).reduce((a, x) => a + (x.w || 0) * x.r, 0), 0);
   const sl = d.sleep;
   const rem = T ? T.kcal - r0(tot.kcal) : 0;
   // 7-day calories chart
@@ -687,52 +689,7 @@ function vFood() {
   ${prods.length ? `<div class="section"><div class="sh">Scanned products</div><div class="group">${prods.map(x => { const sc = productScore(x); return `<button class="cell" data-act="openProduct" data-k="${esc(x.key)}"><span class="pill" style="background:${sc.color};min-width:34px;justify-content:center">${sc.score}</span><div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${esc(x.brand || sc.grade)}</div></div><span class="chev">›</span></button>`; }).join("")}</div></div>` : ""}`;
 }
 
-function lastFor(name) {
-  const keys = Object.keys(S.days).filter(k => k < S.date).sort().reverse();
-  for (const k of keys) {
-    const w = (S.days[k].workouts || []).find(x => x.name.toLowerCase() === name.toLowerCase());
-    if (w && w.sets && w.sets.length) { const best = w.sets.reduce((a, b) => (b.w * (1 + b.r / 30) > a.w * (1 + a.r / 30) ? b : a)); return best.w + " kg × " + best.r + " on " + parseKey(k).getDate() + " " + MONTHS[parseKey(k).getMonth()].slice(0, 3); }
-  }
-  return "";
-}
-function vGym() {
-  const p = S.profile, prog = p && p.program, d = getDay(S.date), wd = WD[parseKey(S.date).getDay()];
-  const picked = S.ui.session != null && prog ? prog.days[S.ui.session] : null;
-  const session = picked || (prog && (prog.days || []).find(x => x.weekday === wd));
-  const logged = d.workouts || [];
-  const names = [...(session ? session.exercises.map(e => e.name) : []), ...logged.map(w => w.name).filter(n => !session || !session.exercises.some(e => e.name === n))];
-  const exCell = name => {
-    const w = logged.find(x => x.name === name), id = hash(name), last = lastFor(name), e = session && session.exercises.find(x => x.name === name);
-    const lastSet = w && w.sets.length ? w.sets[w.sets.length - 1] : null;
-    return `<div class="cell" style="flex-direction:column;align-items:stretch;gap:10px;padding-block:12px">
-      <div><div class="t" style="font-weight:600">${esc(name)}</div>
-      ${e ? `<div class="s">${e.sets} × ${esc(e.reps)} · rest ${esc(e.rest)}${e.note ? " · " + esc(e.note) : ""}</div>` : ""}
-      ${last ? `<div class="s">Best last time: ${esc(last)}</div>` : ""}</div>
-      ${w && w.sets.length ? `<div class="chips">${w.sets.map((s, i) => `<span class="setchip">${s.w} kg × ${s.r}<button data-act="rmset" data-n="${esc(name)}" data-i="${i}" aria-label="Delete set">×</button></span>`).join("")}</div>` : ""}
-      <div class="logrow"><input id="${id}w" type="number" inputmode="decimal" placeholder="kg" aria-label="Weight in kg" value="${lastSet ? lastSet.w : ""}"><input id="${id}r" type="number" inputmode="numeric" placeholder="reps" aria-label="Reps" value="${lastSet ? lastSet.r : ""}"><button class="btn sm" data-act="addset" data-n="${esc(name)}" data-id="${id}">Add set</button></div></div>`;
-  };
-  const addEx = `<div class="cell"><input id="newex" class="full" placeholder="Add an exercise"><button class="navbtn" data-act="newex" style="font-weight:600">Add</button></div>`;
-  const gen = `<div class="section"><div class="sh">${prog ? "New program" : "Build your program"}</div><div class="group">
-    <div class="cell"><span class="grow">Days per week</span><select id="g-days" class="ci">${[2,3,4,5,6].map(n => `<option ${n === 4 ? "selected" : ""}>${n}</option>`).join("")}</select></div>
-    <div class="cell"><span class="grow">Level</span><select id="g-level" class="ci"><option>Beginner</option><option selected>Intermediate</option><option>Advanced</option></select></div>
-    <div class="cell"><span class="grow">Equipment</span><select id="g-eq" class="ci"><option>Full gym</option><option>Dumbbells only</option><option>Home, bodyweight</option></select></div>
-    <div class="cell"><span class="grow">Session length</span><select id="g-len" class="ci"><option>45 min</option><option selected>60 min</option><option>90 min</option></select></div>
-    <div class="cell"><input id="g-focus" class="full" placeholder="Focus or injuries (optional)"></div>
-  </div>
-  <div class="sf">${!p ? "Fill in your profile first so the program matches your goal. " : ""}Made by AI with your free Gemini key.</div>
-  <div style="margin-top:14px" class="btns"><button class="btn" data-act="genProgram" ${S.ui.gymBusy ? "disabled" : ""}>${S.ui.gymBusy ? '<span class="spin" style="border-top-color:#fff"></span> Building…' : "Create program"}</button>
-  ${S.ui.gymErr ? `<div class="err">${esc(S.ui.gymErr)}</div>` : ""}</div></div>`;
-  if (!prog) return weekStrip() + gen + `<div class="section"><div class="sh">Or log freely</div><div class="group">${logged.map(w => exCell(w.name)).join("")}${addEx}</div></div>`;
-  return `${weekStrip()}
-  <div class="section"><div class="sh"><span>${esc(prog.name || "My program")}</span></div><div class="group">
-    <div class="cell"><div class="grow"><div class="t" style="font-size:20px;font-weight:700;letter-spacing:-.01em">${session ? esc(session.title) : "Rest day"}</div></div>
-    <select id="sesspick" class="ci" aria-label="Choose a session"><option value="">${wd}</option>${prog.days.map((x, i) => `<option value="${i}" ${S.ui.session === i ? "selected" : ""}>${esc(x.weekday)} · ${esc(x.title)}</option>`).join("")}</select></div>
-    ${names.length ? names.map(exCell).join("") : `<div class="cell"><div class="empty" style="width:100%"><svg viewBox="0 0 24 24">${ICON.moon}</svg>Rest and recover today.<br>Pick a session above to train anyway.</div></div>`}
-    ${addEx}</div></div>
-  <div class="section"><div class="sh">This week</div><div class="group">${prog.days.map(x => `<div class="cell"><span class="pill" style="background:${x.weekday === wd ? "var(--green)" : "var(--label3)"};min-width:40px;justify-content:center">${esc(x.weekday)}</span><div class="grow"><div class="t">${esc(x.title)}</div><div class="s">${x.exercises.map(e => esc(e.name)).join(", ")}</div></div></div>`).join("")}</div>
-  ${prog.progression ? `<div class="sf">${esc(prog.progression)}</div>` : ""}</div>
-  ${gen}`;
-}
+// Workouts (questionnaire, program, logger, coach) live in workout.js
 
 function vSleep() {
   const d = getDay(S.date), sl = d.sleep || {}, goal = (S.profile && S.profile.sleepGoal) || 8, q = S.ui.q || sl.quality || 3;
@@ -913,6 +870,8 @@ function renderSheet() {
   } else if (sh.type === "erase") {
     html = sheetFrame("Erase All Data", `<p class="note" style="margin:0 4px 18px">This deletes your profile, food log, workouts, sleep and scanned products from this phone. It can't be undone. Back up first if you want to keep them.</p>
       <div class="btns"><button class="btn" style="background:var(--red)" data-act="eraseYes">Erase everything</button><button class="btn gray" data-act="closeSheet">Keep my data</button></div>`);
+  } else if (WORKOUT_SHEETS[sh.type]) {
+    html = WORKOUT_SHEETS[sh.type](sh);
   } else if (sh.type === "health") {
     html = sheetFrame("Apple Health", healthSheet(sh));
   } else if (sh.type === "entry") {
@@ -1180,27 +1139,6 @@ Apply their change exactly, keep everything they didn't mention, and give realis
   },
   rmmeal(b) { const d = getDay(S.date); d.meals = d.meals.filter(x => x.id !== b.dataset.id); saveDay(d); },
   water(b) { const d = getDay(S.date); d.water = Math.max(0, (d.water || 0) + +b.dataset.d); saveDay(d); },
-  addset(b) {
-    const name = b.dataset.n, w = num(b.dataset.id + "w"), r = parseInt(val(b.dataset.id + "r"), 10);
-    if (!(r > 0)) { const el = document.getElementById(b.dataset.id + "r"); if (el) el.focus(); return; }
-    const d = getDay(S.date); let ex = d.workouts.find(x => x.name === name); if (!ex) { ex = { name, sets: [] }; d.workouts.push(ex); }
-    ex.sets.push({ w: isNaN(w) ? 0 : w, r }); saveDay(d); if (navigator.vibrate) try { navigator.vibrate(10); } catch (e) {}
-  },
-  rmset(b) { const d = getDay(S.date); const ex = d.workouts.find(x => x.name === b.dataset.n); if (ex) { ex.sets.splice(+b.dataset.i, 1); if (!ex.sets.length) d.workouts = d.workouts.filter(x => x !== ex); saveDay(d); } },
-  newex() { const n = val("newex").trim(); if (!n) return; const d = getDay(S.date); if (!d.workouts.some(x => x.name === n)) d.workouts.push({ name: n, sets: [] }); saveDay(d); },
-  async genProgram() {
-    const p = S.profile || {}, days = +val("g-days"), level = val("g-level"), eq = val("g-eq"), len = val("g-len"), focus = val("g-focus");
-    S.ui.gymBusy = true; S.ui.gymErr = ""; render();
-    try {
-      const R = await gemini(`You are an experienced strength coach. Create a ${days}-day-per-week gym program.
-Person: ${p.sex || "unknown sex"}, age ${p.age || "?"}, ${p.weight || "?"} kg, ${p.height || "?"} cm, goal: ${goalText()}. Level: ${level}. Equipment: ${eq}. Session length: ${len}. Focus or limits: ${JSON.stringify(focus || "none")}.
-Spread the training days across the week with sensible rest. Reply with only JSON: {"name": short program name, "days": [{"weekday": "Mon"|"Tue"|"Wed"|"Thu"|"Fri"|"Sat"|"Sun", "title": e.g. "Push · Chest, Shoulders, Triceps", "exercises": [{"name": string, "sets": number, "reps": e.g. "8-10", "rest": e.g. "90s", "note": very short cue or ""}]}], "progression": one or two sentences on how to progress week to week}`);
-      if (!R || !Array.isArray(R.days) || !R.days.length) throw new AIError("json");
-      R.days = R.days.map(x => ({ weekday: String(x.weekday || "Mon").slice(0, 3), title: String(x.title || "Session"), exercises: (x.exercises || []).map(e => ({ name: String(e.name), sets: +e.sets || 3, reps: String(e.reps || "8-12"), rest: String(e.rest || "90s"), note: String(e.note || "") })) }));
-      R.name = String(R.name || "My program"); R.progression = String(R.progression || "");
-      S.ui.gymBusy = false; S.ui.session = null; saveProfile(Object.assign({}, S.profile || {}, { program: R })); hud("Program ready");
-    } catch (e) { S.ui.gymBusy = false; S.ui.gymErr = aiError(e); render(); if (e.code === "no_key") openSheet({ type: "key" }); }
-  },
   q(b) { S.ui.q = +b.dataset.q; render(); },
   async importHealth() {
     let txt = "";
@@ -1269,6 +1207,7 @@ Reply with only JSON: {"meals": [{"name": e.g. "Breakfast", "foods": [{"item": s
   importYes() { const o = S.sheet.data; S.profile = o.profile || null; S.days = o.days || {}; S.products = o.products || {}; persist(); closeSheet(); render(); hud("Restored"); }
 };
 
+Object.assign(ACT, WORKOUT_ACT);
 /* ================= events ================= */
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-act]"); if (!b || b.disabled) return;
@@ -1277,7 +1216,6 @@ document.addEventListener("click", e => {
 $("#backdrop").addEventListener("click", closeSheet);
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && S.sheet) closeSheet();
-  if (e.key === "Enter" && e.target.id === "newex") ACT.newex();
   if (e.key === "Enter" && e.target.id === "manualcode") ACT.lookupManual();
   if (e.key === "Enter" && !e.shiftKey && e.target.id === "fixtext") { e.preventDefault(); ACT.fixMeal(); }
   if (e.key === "Enter" && !e.shiftKey && e.target.id === "efix") { e.preventDefault(); ACT.entryFix(); }
@@ -1285,6 +1223,7 @@ document.addEventListener("keydown", e => {
 });
 document.addEventListener("change", e => {
   const t = e.target;
+  if (workoutChange(t)) return;
   if (t.id === "rem-water") { setWater(t.checked); return; }
   if (t.matches(".rem")) {
     const w = waterCfg();
@@ -1301,7 +1240,7 @@ document.addEventListener("change", e => {
     if (!multi) S.sheet.files.forEach(f => URL.revokeObjectURL(f.url));
     S.sheet.files = multi ? [...S.sheet.files, ...next].slice(0, 3) : next.slice(0, 1);
     S.sheet.error = ""; renderSheet();
-  } else if (t.id === "sesspick") { S.ui.session = t.value === "" ? null : +t.value; render(); }
+  }
   else if (t.id === "importFile" && t.files && t.files[0]) {
     const r = new FileReader();
     r.onload = () => { try { const o = JSON.parse(r.result); if (!o || o.app !== "hayati") throw 0; openSheet({ type: "import", data: o, count: Object.keys(o.days || {}).length, when: o.exported ? new Date(o.exported).toLocaleDateString() : "" }); } catch (err) { hud("That isn't a Hayati backup", false); } };
