@@ -264,6 +264,7 @@ function hud(msg, ok = true) {
 
 /* ================= state & storage ================= */
 const STORE = "hayati-v2";
+const APP_VERSION = "3.4 · 8 Dec 2026";
 /* ================= reminders (push from the Hayati server on Cloudflare) ================= */
 const PUSH_URL = "https://hayati-push.hayati-push.workers.dev";
 const VAPID_PUBLIC = "BCgnizi0CK60lu2kJhlokh3fhKVEOV_hSkS1a3NHnRj3lAldw_cUQrUcNHmFLHJglmZ4Euw9gsckHjZRKBIIx1U";
@@ -587,7 +588,8 @@ function render() {
   document.querySelectorAll(".tabbar a").forEach(a => a.classList.toggle("on", a.dataset.tab === S.tab));
   $("#title").textContent = TITLES[S.tab];
   $("#navrow").innerHTML = S.tab === "food" ? `<button class="navbtn" data-act="addMenu" aria-label="Add food">${ICON.plus}</button>`
-    : S.tab === "today" ? `<button class="navbtn" data-act="goToday">${S.date === todayKey() ? "" : "Today"}</button>` : "";
+    : S.tab === "today" ? `<button class="navbtn" data-act="goToday">${S.date === todayKey() ? "" : "Today"}</button>`
+    : S.tab === "gym" && S.profile && S.profile.plan ? `<button class="navbtn" data-act="pMenu" style="font-weight:600">Edit</button>` : "";
   const active = document.activeElement && document.activeElement.id;
   $("#view").innerHTML = ({ today: vToday, food: vFood, gym: vGym, sleep: vSleep, me: vMe }[S.tab])();
   if (active && active !== "") { const el = document.getElementById(active); if (el && /INPUT|TEXTAREA|SELECT/.test(el.tagName)) el.focus(); }
@@ -755,7 +757,8 @@ function vMe() {
     <button class="cell" data-act="exportData">${isq("var(--tint)", "up")}<span class="grow">Back up my data</span><span class="chev">›</span></button>
     <label class="cell" style="cursor:pointer">${isq("var(--teal)", "down")}<span class="grow">Restore from backup</span><span class="chev">›</span><input type="file" accept="application/json,.json" id="importFile" hidden></label>
     <button class="cell" data-act="eraseAsk">${isq("var(--red)", "trash")}<span class="grow danger">Erase all data</span></button>
-  </div><div class="sf">Everything is stored only on this phone. Back up now and then so you never lose your history. Calories and scores are estimates, not medical advice.</div></div>`;
+  </div><div class="sf">Everything is stored only on this phone. Back up now and then so you never lose your history. Calories and scores are estimates, not medical advice.</div></div>
+  <div class="sf" style="text-align:center;padding-bottom:8px">Version ${APP_VERSION}</div>`;
 }
 
 /* ================= sheets ================= */

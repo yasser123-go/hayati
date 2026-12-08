@@ -406,8 +406,8 @@ function vGym() {
   <div class="section"><div class="sh">Program</div><div class="group icons">
     <button class="cell" data-act="pEdit">${isq("var(--orange)", "pencil")}<div class="grow"><div class="t">Edit my program manually</div><div class="s">Days, exercises, sets, reps and rest</div></div><span class="chev">›</span></button>
     <button class="cell" data-act="wStart">${isq("var(--tint)", "sync")}<div class="grow"><div class="t">Change my answers and rebuild</div><div class="s">Your coach makes a new program</div></div><span class="chev">›</span></button>
-    <button class="cell" data-act="pDelAsk">${isq("var(--red)", "trash")}<span class="grow danger">Delete program</span></button>
-  </div></div>`;
+  </div></div>
+  <div class="section"><button class="btn gray" style="color:var(--red)" data-act="pDelAsk">Delete program</button></div>`;
 }
 function cardioCell(c, d) {
   return `<div class="cell"><span style="font-size:20px">🏃</span><div class="grow"><div class="t" style="font-weight:600">${esc(c.type)}</div><div class="s">${c.minutes ? c.minutes + " min · " : ""}${esc(c.intensity)}${c.when ? " · " + esc(c.when) : ""}</div></div>
@@ -522,7 +522,16 @@ function paddSheet(sh) {
     <div class="dchips" style="margin-bottom:12px"><button class="tchip sm ${!sh.m ? "on" : ""}" data-act="pFilter" data-m="">All</button>${LIB_MUSCLES.map(m => `<button class="tchip sm ${sh.m === m ? "on" : ""}" data-act="pFilter" data-m="${m}">${esc(m)}</button>`).join("")}</div>
     <div class="group" id="presults">${libResults(sh.q || "", sh.m || "")}</div>`).replace('data-act="closeSheet">Cancel', 'data-act="pBack">Back');
 }
-const WORKOUT_SHEETS = { wiz: wizSheet, exview: exViewSheet, swap: swapSheet, pdel: delSheet, pedit: peditSheet, padd: paddSheet };
+function menuSheet() {
+  const plan = S.profile && S.profile.plan;
+  return sheetFrame("Program", `<p class="note" style="margin:0 4px 14px">${esc(plan ? plan.name : "")}</p>
+    <div class="group icons">
+      <button class="cell" data-act="pEdit">${isq("var(--orange)", "pencil")}<div class="grow"><div class="t">Edit manually</div><div class="s">Days, exercises, sets, reps and rest</div></div><span class="chev">›</span></button>
+      <button class="cell" data-act="wStart">${isq("var(--tint)", "sync")}<div class="grow"><div class="t">Change my answers and rebuild</div><div class="s">Your coach makes a new program</div></div><span class="chev">›</span></button>
+      <button class="cell" data-act="pDelAsk">${isq("var(--red)", "trash")}<div class="grow"><div class="t danger">Delete program</div><div class="s">You'll be asked to confirm</div></div></button>
+    </div>`);
+}
+const WORKOUT_SHEETS = { pmenu: menuSheet, wiz: wizSheet, exview: exViewSheet, swap: swapSheet, pdel: delSheet, pedit: peditSheet, padd: paddSheet };
 // live search while typing (only the results list redraws, so the keyboard stays open)
 document.addEventListener("input", e => {
   if (e.target.id !== "psearch" || !S.sheet || S.sheet.type !== "padd") return;
@@ -645,6 +654,7 @@ const WORKOUT_ACT = {
   wRestAdd(b) { if (S.ui.rest) { S.ui.rest.end += +b.dataset.s * 1000; S.ui.rest.total = Math.max(1, S.ui.rest.total + +b.dataset.s); if (!restTick) restTick = setInterval(drawRest, 250); drawRest(); } },
   wRestSkip() { stopRest(); },
   /* delete */
+  pMenu() { openSheet({ type: "pmenu" }); },
   pDelAsk() { openSheet({ type: "pdel" }); },
   pDelYes() { const prof = clone(S.profile); delete prof.plan; S.ui.session = null; stopRest(); closeSheet(); saveProfile(prof); hud("Program deleted"); },
   /* manual editor */

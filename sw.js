@@ -1,5 +1,5 @@
 // Offline support: keeps the app shell on the phone; food database and AI always go to the network.
-const CACHE = "hayati-v3-3";
+const CACHE = "hayati-v3-4";
 
 // Reminders: the server sends an empty push; we pick the text here.
 const WATER_LINES = [
